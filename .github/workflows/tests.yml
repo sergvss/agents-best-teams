@@ -8,7 +8,9 @@ on:
 jobs:
   guard:
     name: Защитные хуки и связность документации
-    runs-on: ubuntu-latest
+    # Python 3.9 нет на Ubuntu 26.04 (ubuntu-latest с декабря 2026): нижняя граница
+    # проверяется на прошлой LTS, остальные версии - на актуальной
+    runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
