@@ -27,7 +27,6 @@ start-branch: «используй, когда меняешь код на осн
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 
@@ -45,6 +44,7 @@ STATE_DIR = os.path.join(tempfile.gettempdir(), "agents-best-teams", "branch-hin
 
 def git(project, *args):
     """Вывод git или пустая строка: нет git, не репозиторий - подсказки нет."""
+    import subprocess  # дорог при старте, а git нужен один раз за сессию
     try:
         proc = subprocess.run(["git", "-C", project] + list(args), capture_output=True, text=True,
                               encoding="utf-8", errors="replace", timeout=5)

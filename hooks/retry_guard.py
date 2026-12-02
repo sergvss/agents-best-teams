@@ -27,7 +27,6 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import time
@@ -120,6 +119,7 @@ def workspace_fingerprint(cwd):
     # после любой следующей правки. Одного его недостаточно — агент, который
     # чинит тот же файл между попытками, выглядел бы повторяющим вслепую.
     # diff добавляет содержимое отслеживаемых правок.
+    import subprocess  # дорог при старте, а отпечаток нужен не на каждой команде
     for command in (["git", "status", "--porcelain", "--untracked-files=all"], ["git", "diff", "HEAD"]):
         try:
             result = subprocess.run(

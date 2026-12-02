@@ -39,7 +39,7 @@ cp -r principles checklists "$PROJECT/.claude/"
 cp -r skills/* "$PROJECT/.claude/skills/"
 
 # Защитные хуки — копировать все .py разом, а не выборочно.
-# settings.example.json объявляет восемь хуков, и каждому нужен свой файл;
+# settings.example.json объявляет девять хуков, и каждому нужен свой файл;
 # messages.py нужен всем — в нём текст сообщений, без него ничего не стартует.
 cp hooks/*.py "$PROJECT/.claude/hooks/"
 ```

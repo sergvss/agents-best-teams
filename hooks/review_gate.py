@@ -48,7 +48,6 @@ import json
 import os
 import re
 import shlex
-import subprocess
 import sys
 import time
 
@@ -503,6 +502,7 @@ def apply_specs(top, base, blobs, paths, run):
 # ---------------------------------------------------------------------------
 def git(repo, *args, **kwargs):
     """Вывод git или None: не репозиторий, нет git, ошибка, таймаут."""
+    import subprocess  # дорог при старте, а git нужен не на каждой команде
     try:
         proc = subprocess.run(
             ["git", "-C", native(repo)] + list(args), input=kwargs.get("stdin"),

@@ -28,7 +28,6 @@ import posixpath
 import re
 import shlex
 import sys
-import tempfile
 
 # Тексты для человека живут в каталоге, а не здесь: язык выбирается
 # пользователем, и правило не должно зависеть от того, какой он выбрал.
@@ -212,6 +211,7 @@ def comparable(path):
 
 def in_temp_dir(path):
     """True, если путь внутри системного временного каталога."""
+    import tempfile  # дорог при старте, а временный каталог нужен не на каждой команде
     here = comparable(path)
     roots = {comparable(tempfile.gettempdir()), "/tmp"}
     return any(here == root or here.startswith(root.rstrip("/") + "/") for root in roots)

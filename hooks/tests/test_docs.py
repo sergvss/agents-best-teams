@@ -211,6 +211,15 @@ class TestCountsMatchReality(unittest.TestCase):
             with self.subTest(file=name):
                 self.assertIn(pattern, read(os.path.join(REPO, name)))
 
+    def test_install_names_the_number_of_hook_scripts(self):
+        # Инструкция ручной установки называет число скриптов-хуков словом: человек сверяет
+        # по нему, всё ли скопировал. Каждый новый хук это число меняет
+        words = {8: "восемь", 9: "девять", 10: "десять", 11: "одиннадцать"}
+        scripts = set(re.findall(r"([a-z_]+\.py)", read(os.path.join(REPO, "hooks", "settings.example.json"))))
+        self.assertIn(len(scripts), words, "добавь слово для числа {}".format(len(scripts)))
+        self.assertIn("settings.example.json объявляет {} хуков".format(words[len(scripts)]),
+                      read(os.path.join(REPO, "docs", "install.md")))
+
     def test_readme_numbers(self):
         cases = [
             ("README.md", r"(\d+)\s+principles", "принципы"),
