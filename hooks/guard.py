@@ -763,10 +763,19 @@ def path_basename(path):
 
 def is_protected_env(path):
     """Файл с секретами, запись в который запрещена. Примеры конфигов исключены."""
-    base = path_basename(path.strip("\"'"))
+    base = path_basename(path.strip("\"'`"))
     if base in ENV_ALLOWED:
         return False
-    return base == ".env" or base.startswith(".env.")
+    # Шаблон, который оболочка раскроет в .env*: .env*, .env?, .env[...], .env{,.local}
+    return base == ".env" or base.startswith(".env.") or (len(base) > 4 and base[:4] == ".env" and base[4] in "*?[{")
+
+
+# Упоминание файла с секретами внутри строки: код интерпретатора, текст подстановки
+ENV_MENTION = re.compile(r"(?<![\w.-])\.env(?:\.[\w-]+)*(?![\w-])")
+
+
+def mentions_protected_env(text):
+    return any(is_protected_env(m.group(0)) for m in ENV_MENTION.finditer(text))
 
 
 # ---------------------------------------------------------------------------
@@ -1134,21 +1143,198 @@ def check_env(tool_name, file_path, _agent):
 ENV_READERS = {"cat", "head", "tail", "less", "more", "bat", "batcat", "nl", "tac", "strings", "xxd", "od",
                "hexdump", "base64", "awk", "gawk", "cut", "sort", "uniq", "sed", "grep", "egrep", "fgrep", "rg",
                "diff", "paste", "column", "jq"}
-GREP_FAMILY = {"grep", "egrep", "fgrep", "rg"}
-# Ключи grep, при которых значения не выводятся: счёт, тихая проверка, имена файлов
-GREP_SILENT_LONG = {"--count", "--quiet", "--silent", "--files-with-matches", "--files-without-match"}
+# Ключи, при которых значения не выводятся (счёт, тихая проверка, имена файлов), и короткие
+# ключи со значением. У rg свой набор: -L там - «идти по ссылкам», а не «файлы без совпадений»
+SEARCH_FLAGS = {
+    "grep": (set("cqlL"), set("efmABCdD"),
+             {"--count", "--quiet", "--silent", "--files-with-matches", "--files-without-match"},
+             {"--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context",
+              "--devices", "--directories", "--include", "--exclude", "--exclude-dir", "--label",
+              "--binary-files"}),
+    "rg": (set("cql"), set("efgmABCtTjMrE"),
+           {"--count", "--count-matches", "--quiet", "--files-with-matches", "--files-without-match"},
+           {"--regexp", "--file", "--glob", "--iglob", "--max-count", "--after-context", "--before-context",
+            "--context", "--type", "--type-not", "--threads", "--max-columns", "--max-depth", "--replace",
+            "--encoding", "--engine"}),
+}
+SEARCH_FLAGS["egrep"] = SEARCH_FLAGS["fgrep"] = SEARCH_FLAGS["grep"]
+# Команды, которые содержимое не выводят: ввод из .env через < им не страшен
+NON_PRINTING = {"wc", "test", "[", "true", ":", "md5sum", "sha1sum", "sha256sum", "cksum"}
+INTERPRETERS = {"python", "python3", "py", "node", "deno", "bun", "ruby", "perl", "php"}
+
+
+def search_operands(command, args):
+    """
+    Разбор аргументов grep и rg: (выводит ли значения, файлы-операнды).
+
+    Значение ключа - не файл и не ключ: -e client, -eclient, --regexp client.
+    Первый операнд - шаблон, если шаблон не задан через -e или -f: в
+    `grep '.env' README.md` .env - то, что ищут, а не то, где.
+    """
+    silent, with_value, silent_long, long_with_value = SEARCH_FLAGS[command]
+    quiet, pattern_given, operands, skip, options_done = False, False, [], False, False
+    # Файл шаблонов (-f .env) - тоже чтение: ошибка разбора шаблона печатает его строки
+    pattern_files, next_is_pattern_file = [], False
+    for arg in args:
+        if skip:
+            skip = False
+            if next_is_pattern_file:
+                pattern_files.append(arg)
+                next_is_pattern_file = False
+            continue
+        if options_done or not arg.startswith("-") or arg == "-":
+            operands.append(arg)
+            continue
+        if arg == "--":
+            options_done = True
+            continue
+        if arg.startswith("--"):
+            name, _, value = arg.partition("=")
+            quiet = quiet or name in silent_long
+            if name in ("--regexp", "--file"):
+                pattern_given = True
+            if name == "--file":
+                if value:
+                    pattern_files.append(value)
+                else:
+                    next_is_pattern_file = True
+            skip = name in long_with_value and not value
+            continue
+        for index, char in enumerate(arg[1:]):
+            if char in silent:
+                quiet = True
+            if char in with_value:
+                pattern_given = pattern_given or char in "ef"
+                # Значение - остаток кластера (-eclient) или следующий аргумент (-e client)
+                skip = index == len(arg) - 2
+                if char == "f":
+                    if skip:
+                        next_is_pattern_file = True
+                    else:
+                        pattern_files.append(arg[index + 2:])
+                break
+    files = operands if pattern_given else operands[1:]
+    return not quiet, files + pattern_files
 
 
 def prints_nothing(command, args):
     """grep -c / -q / -l: видно, задана ли переменная, но не её значение."""
-    if command not in GREP_FAMILY:
-        return False
-    for arg in args:
-        if arg in GREP_SILENT_LONG:
-            return True
-        if arg.startswith("-") and not arg.startswith("--") and set(arg[1:]) & set("cqlL"):
-            return True
+    if command in NON_PRINTING:
+        return True
+    if command in SEARCH_FLAGS:
+        return not search_operands(command, args)[0]
     return False
+
+
+def sed_in_place(args):
+    """sed пишет в файл: -i, -i.bak, -ni и подобные кластеры, --in-place[=SUFFIX]."""
+    for arg in args:
+        if arg == "--":
+            break
+        if arg.startswith("--in-place"):
+            return True
+        if arg.startswith("-") and not arg.startswith("--"):
+            for char in arg[1:]:
+                if char == "i":
+                    return True
+                if char in "efl":
+                    break
+    return False
+
+
+def executed_substitutions(command):
+    """
+    Тексты подстановок $(...) и `...`, которые оболочка выполнит.
+
+    Ищутся в исходной строке, а не в токенах: shlex снимает кавычки, и после него
+    уже не видно, что в одинарных кавычках '$(rm .env)' - просто текст. Внутри
+    двойных кавычек подстановка выполняется. Закрывающая скобка ищется с учётом
+    кавычек: в $(printf ')'; cat .env) первая ) - часть строки.
+    """
+    found, index, quote, size = [], 0, None, len(command)
+    while index < size:
+        char = command[index]
+        if quote == "'":
+            quote = None if char == "'" else quote
+            index += 1
+            continue
+        if char == "\\":
+            index += 2
+            continue
+        if char == "'" and quote is None:
+            quote = "'"
+        elif char == '"':
+            quote = None if quote == '"' else '"'
+        elif command.startswith("$(", index) and not command.startswith("$((", index):
+            depth, end, inner_quote = 1, index + 2, None
+            while end < size and depth:
+                ch = command[end]
+                # Экранированная скобка \) подстановку не закрывает
+                if ch == "\\" and inner_quote != "'":
+                    end += 2
+                    continue
+                if inner_quote:
+                    inner_quote = None if ch == inner_quote else inner_quote
+                elif ch in "'\"":
+                    inner_quote = ch
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                end += 1
+            found.append(command[index + 2:end - 1 if depth == 0 else end])
+            index = end
+            continue
+        elif char == "`":
+            end = command.find("`", index + 1)
+            end = size if end < 0 else end
+            found.append(command[index + 1:end])
+            index = end + 1
+            continue
+        index += 1
+    return found
+
+
+# Вывод значения в коде интерпретатора: загрузка dotenv без вывода разрешена
+OUTPUT_CALL = re.compile(r"\b(print|pprint|console\.(log|info|error|dir)|puts|echo|printf|write|dump)\s*\(?")
+
+
+# Ключи у каждого интерпретатора свои: у php -r - это код, у node и ruby - подключение
+# модуля. (ключи кода, ключи со значением-не-кодом); -p/--print печатают результат сами
+_NODE_FLAGS = ({"-e", "--eval", "-p", "--print"}, {"-r", "--require", "--import", "--loader"})
+CODE_FLAGS = {
+    "python": ({"-c"}, {"-m", "-W", "-X"}),
+    "node": _NODE_FLAGS, "deno": _NODE_FLAGS, "bun": _NODE_FLAGS,
+    "ruby": ({"-e"}, {"-r", "-I"}),
+    "perl": ({"-e", "-E"}, {"-M", "-I"}),
+    "php": ({"-r"}, {"-d"}),
+}
+CODE_FLAGS["python3"] = CODE_FLAGS["py"] = CODE_FLAGS["python"]
+PRINTING_CODE_FLAGS = {"-p", "--print"}
+
+
+def inline_code(command, args):
+    """
+    (код, печатает ли интерпретатор результат сам) из ключа кода: отдельным
+    аргументом, приклеенный (-c"...") или через = (--eval=...).
+    """
+    code_flags, value_flags = CODE_FLAGS.get(command, (set(), set()))
+    skip = False
+    for index, arg in enumerate(args):
+        if skip:
+            skip = False
+            continue
+        if arg in value_flags:
+            skip = True
+            continue
+        if arg in code_flags and index + 1 < len(args):
+            return args[index + 1], arg in PRINTING_CODE_FLAGS
+        for flag in code_flags:
+            if flag.startswith("--") and arg.startswith(flag + "="):
+                return arg[len(flag) + 1:], flag in PRINTING_CODE_FLAGS
+            if not flag.startswith("--") and arg.startswith(flag) and len(arg) > len(flag):
+                return arg[len(flag):], flag in PRINTING_CODE_FLAGS
+    return "", False
 
 
 # ---------------------------------------------------------------------------
@@ -1224,20 +1410,30 @@ def check_env_bash(tokens):
     args = [t for t in tokens[1:] if t not in (">", ">>", ">|", "&>", ">&", "<")]
 
     # Чтение со значениями: всё, что прочитал агент, уходит модели (сценарий PI-1).
+    # Подстановки $(...) проверяет analyze_bash по исходной строке - с кавычками.
     # Ввод через < - тоже чтение; source и . загружают переменные, не печатая их
-    if command not in ("source", "."):
+    if command not in ("source", ".") and not prints_nothing(command, args):
         for index, token in enumerate(tokens):
             if token == "<" and index + 1 < len(tokens) and is_protected_env(tokens[index + 1]):
                 confirm(msg("env.read", path=tokens[index + 1]))
                 break
-    in_place = command == "sed" and any(a.startswith("-i") for a in args)
+    in_place = command == "sed" and sed_in_place(args)
     if command in ENV_READERS and not in_place and not prints_nothing(command, args):
-        target = next((a for a in args if not a.startswith("-") and is_protected_env(a)), None)
+        files = search_operands(command, args)[1] if command in SEARCH_FLAGS else \
+            [a for a in args if not a.startswith("-")]
+        target = next((a for a in files if is_protected_env(a)), None)
         if target:
             confirm(msg("env.read", path=target))
+    # Встроенный код интерпретатора, который открывает .env. Загрузка через dotenv
+    # без вывода значений - разрешённый способ работать с секретами
+    if command in INTERPRETERS:
+        code, prints_result = inline_code(command, args)
+        quiet_load = "dotenv" in code and not prints_result and not OUTPUT_CALL.search(code)
+        if code and not quiet_load and mentions_protected_env(code):
+            confirm(msg("env.read", path=".env"))
 
     # Правка на месте, удаление, запись через tee и подобное.
-    if command == "sed" and any(a.startswith("-i") for a in args):
+    if in_place:
         targets = [a for a in args if not a.startswith("-")]
     elif command in ("rm", "tee", "truncate", "shred", "unlink"):
         targets = [a for a in args if not a.startswith("-")]
@@ -1270,6 +1466,12 @@ def analyze_bash(command, enabled, agent="", depth=0):
     if depth > MAX_NESTING:
         return
     command = strip_heredoc_bodies(command)
+    # Подстановка выполняется и внутри двойных кавычек: echo "$(cat .env)" печатает
+    # файл так же, как cat. Текст подстановки - отдельная команда со всем разбором:
+    # обёртками, sh -c и вложенными подстановками
+    if "env" in enabled:
+        for inner in executed_substitutions(command):
+            analyze_bash(inner, {"env"}, agent, depth + 1)
     # Контекст одной команды: переменные, присвоенные в ней, и каталог после cd.
     # Каждый сегмент по отдельности этого не знает, а живой прогон показал, что
     # оболочкой пишут именно так: сначала SC=<каталог> или cd, потом запись.

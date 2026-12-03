@@ -370,6 +370,76 @@ class TestEnv(GuardTestCase):
             with self.subTest(command=command):
                 self.assertConfirmed(bash(command), "P/Privileged")
 
+    def test_bypasses_found_by_codex_review(self):
+        # Ревью 1.43.0 Codex-воркером Orca (03.12.2026): эти формы печатали значения без окна
+        for command in [
+            "python -c \"print(open('.env').read())\"",
+            "node -e \"console.log(require('fs').readFileSync('.env','utf8'))\"",
+            'echo "$(cat .env)"',
+            'printf "%s" "$(< .env)"',
+            "echo `cat .env.local`",
+            "cat .env*",
+            "cat .env{,.local}",
+            "grep -eclient .env",
+            "grep -e '-local' .env",
+            "grep -- -local .env",
+            "rg -L KEY .env",
+        ]:
+            with self.subTest(command=command):
+                self.assertConfirmed(bash(command), "P/Privileged")
+
+    def test_bypasses_found_by_codex_rereview(self):
+        # Повторное ревью того же воркера: исправление закрыло примеры, но не их варианты
+        for command in [
+            "python -c\"print(open('.env').read())\"",
+            "node --eval=\"console.log(require('fs').readFileSync('.env','utf8'))\"",
+            'echo "$(env cat .env)"',
+            "echo \"$(sh -c 'cat .env')\"",
+            "grep --regexp -local .env",
+            "rg --regexp -local .env",
+            "python -c \"from dotenv import dotenv_values; print(dotenv_values('.env'))\"",
+            "echo \"$(printf '%s' ')'; cat .env)\"",
+        ]:
+            with self.subTest(command=command):
+                self.assertConfirmed(bash(command), "P/Privileged")
+
+    def test_bypasses_found_by_codex_round3(self):
+        # Третий раунд того же воркера; четвёртого нет по правилу трёх раундов,
+        # остальное - известные ограничения в hooks/README.md
+        for command in [
+            "node -r dotenv/config -e \"console.log(require('fs').readFileSync('.env','utf8'))\"",
+            "node -p \"require('dotenv').config({path:'.env'}).parsed\"",
+            "rg -f .env README.md",
+            "rg --file=.env README.md",
+            "grep -f .env README.md",
+            "echo \"$(printf '%s' \\); cat .env)\"",
+        ]:
+            with self.subTest(command=command):
+                self.assertConfirmed(bash(command), "P/Privileged")
+
+    def test_quoted_text_is_not_a_command(self):
+        # В одинарных кавычках $(...) - просто текст; шаблон grep - не файл
+        for command in ["echo '$(cat .env)'", "echo '$(rm .env)'", "grep '.env' README.md", "rg -n .env docs/"]:
+            with self.subTest(command=command):
+                self.assertAllowed(bash(command))
+
+    def test_sed_in_place_in_a_flag_cluster_is_a_write(self):
+        for command in ["sed -ni p .env", "sed --in-place -n p .env", "sed -i.bak s/a/b/ .env.local"]:
+            with self.subTest(command=command):
+                self.assertBlocked(bash(command), "P/Privileged")
+
+    def test_no_window_where_nothing_is_printed(self):
+        for command in [
+            "grep -q KEY < .env",
+            "wc -l < .env",
+            "rg -c KEY .env",
+            "grep -lq KEY .env",
+            "python -c \"from dotenv import load_dotenv; load_dotenv('.env')\"",
+            "python manage.py runserver",
+        ]:
+            with self.subTest(command=command):
+                self.assertAllowed(bash(command))
+
     def test_shell_checks_without_values_pass(self):
         # Задана ли переменная, видно без значения; source загружает, не печатая
         for command in [

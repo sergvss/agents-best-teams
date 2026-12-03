@@ -114,7 +114,7 @@ Not everything starts working the moment you install. The precise picture:
 | **Team setup prompt** | next start | It is a `SessionStart` hook: the event already fired if you installed mid-session. `/clear` is enough — no need to restart entirely — but `/reload-plugins` will not do it |
 | **Team roles** | manual only | `setup-agent-team`, see below |
 | **`verify.py` Stop hook** | one line of config | Wired by the plugin but silent until you name your test command in your user file `~/.claude/agents-best-teams/verify.json`: `{"C:/projects/my-app": "npm test"}`. Outside the repository on purpose, so a cloned repo cannot plant a command. Wiring — [hooks/README.md](hooks/README.md) |
-| **Triangulation** | manual only | Needs `agents.config` and external model keys — [docs/models.md](docs/models.md) |
+| **Triangulation** | manual only | Needs `agents.config` and external model keys — [docs/models.md](docs/models.md). In [Orca](https://github.com/stablyai/orca) a Codex worker gives the second-vendor opinion on the Codex subscription, no key — the plugin says so at session start, details in [principle 05](principles/05-triangulated-review.md#side-через-воркер-другого-агента--orca) |
 
 **Activation comes first.** After installing, Claude Code prints either `Plugin is now active.` or `Run /reload-plugins to activate.` In the second case nothing works until you run that command.
 

@@ -755,6 +755,35 @@ MESSAGES = {
     },
 
     # -- session_start -------------------------------------------------------
+    # Подсказки для сессии в Orca: ORCA_CLI_COMMAND задана. Проверено 03.12.2026 -
+    # три раунда ревью Codex-воркером нашли в защите 15 проблем
+    "session.orca": {
+        "ru": "Сессия запущена в Orca. Второе мнение на ревью рискованной задачи (безопасность, API, схема "
+              "данных, деньги, права) даёт Codex-воркер Orca - по подписке Codex, без ключа OpenRouter.\n"
+              "- Точные команды - из `{orca} skills get orchestration`: интерфейс зависит от версии Orca.\n"
+              "- Воркер запускает главная сессия: Orca будит её, а не субагента.\n"
+              "- Поручение - только чтение, с тем, что искать. Повтор - узкий: прошлые находки и дифф правки.\n"
+              "- После запуска заверши ход: Orca разбудит. Отчёт может прийти без worker_done - тогда "
+              "`{orca} orchestration worker-read --dispatch <id> --full --json`.\n"
+              "- Больше трёх раундов не запускай: дальше решает человек.",
+        "en": "This session runs in Orca. A second opinion on the review of a risky task (security, API, data "
+              "schema, money, permissions) comes from an Orca Codex worker - on the Codex subscription, without an "
+              "OpenRouter key.\n"
+              "- Take the exact commands from `{orca} skills get orchestration`: the interface depends on the Orca "
+              "version.\n"
+              "- The main session starts the worker: Orca wakes it, not a subagent.\n"
+              "- The brief is read-only and says what to look for. A re-review is narrow: past findings and the "
+              "diff of the fix.\n"
+              "- After starting it, end your turn: Orca wakes you. The report may arrive without worker_done - "
+              "then `{orca} orchestration worker-read --dispatch <id> --full --json`.\n"
+              "- Do not run more than three rounds: after that the human decides.",
+    },
+    "session.orca_visuals": {
+        "ru": "В чате Orca план Tier 3 и итоговый отчёт можно показать страницей - скилл orca-chat-visuals. "
+              "Это локальный файл, а не публикация.",
+        "en": "In an Orca chat, a Tier 3 plan and the final report can be shown as a page - the "
+              "orca-chat-visuals skill. It is a local file, not a publication.",
+    },
     "session.team_setup": {
         "ru": "Плагин agents-best-teams установлен, но команда ролей в этом проекте ещё не "
               "развёрнута: в `.claude/agents/` нет ни одной роли методологии.\n\n"

@@ -143,6 +143,14 @@ def main():
     if not language_is_chosen(cwd):
         parts.append(msg("session.language_prompt"))
 
+    # Orca - до опт-аута: это не предложение собрать команду, а знание о среде.
+    # Вне Orca команды orchestration нет, и подсказка там была бы шумом
+    orca = os.environ.get("ORCA_CLI_COMMAND")
+    if orca:
+        parts.append(msg("session.orca", orca=orca))
+        if os.environ.get("ORCA_CHAT_SCRATCH_DIR"):
+            parts.append(msg("session.orca_visuals"))
+
     if os.path.exists(os.path.join(cwd, OPT_OUT)):
         return emit(parts)
 

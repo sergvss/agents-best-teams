@@ -35,13 +35,15 @@ tools: Read, Edit
 """
 
 
-def run_hook(cwd, source="startup"):
+def run_hook(cwd, source="startup", extra_env=None):
     """Возвращает текст подсказки или None, если хук промолчал."""
     payload = {"hook_event_name": "SessionStart", "source": source, "cwd": cwd}
     # Внутри сессии Claude Code её CLAUDE_PROJECT_DIR указал бы хуку этот
-    # репозиторий вместо временного каталога теста.
-    env = dict(os.environ)
+    # репозиторий вместо временного каталога теста. Переменные Orca - тоже:
+    # тесты, запущенные из сессии в Orca, иначе увидели бы подсказку про Orca
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ORCA_")}
     env.pop("CLAUDE_PROJECT_DIR", None)
+    env.update(extra_env or {})
     proc = subprocess.run(
         [sys.executable, "-X", "utf8", HOOK],
         input=json.dumps(payload).encode("utf-8"),
@@ -201,7 +203,7 @@ class TestLanguagePrompt(SessionStartTestCase):
             with open(os.path.join(cwd, ".claude", ".abt-lang"), "w", encoding="utf-8") as fh:
                 fh.write(lang_file)
         payload = {"hook_event_name": "SessionStart", "source": "startup", "cwd": cwd}
-        env = {k: v for k, v in os.environ.items() if k != "ABT_LANG"}
+        env = {k: v for k, v in os.environ.items() if k != "ABT_LANG" and not k.startswith("ORCA_")}
         proc = subprocess.run(
             [sys.executable, "-X", "utf8", HOOK],
             input=json.dumps(payload).encode("utf-8"),
@@ -246,7 +248,7 @@ class TestOptOutSilencesOnlyWhatItPromises(SessionStartTestCase):
     def run_without_lang(self, cwd):
         """Прогон с намеренно снятым ABT_LANG - иначе язык уже задан."""
         payload = {"hook_event_name": "SessionStart", "source": "startup", "cwd": cwd}
-        env = {k: v for k, v in os.environ.items() if k != "ABT_LANG"}
+        env = {k: v for k, v in os.environ.items() if k != "ABT_LANG" and not k.startswith("ORCA_")}
         proc = subprocess.run(
             [sys.executable, "-X", "utf8", HOOK],
             input=json.dumps(payload).encode("utf-8"),
@@ -326,6 +328,32 @@ class TestNoVerifyReminder(SessionStartTestCase):
         with open(os.path.join(self.cwd, "tests", "test_app.py"), "w", encoding="utf-8") as fh:
             fh.write("")
         self.assertNotIn("verify.py", run_hook(self.cwd) or "")
+
+
+class TestOrca(SessionStartTestCase):
+    """
+    В Orca второе мнение на ревью даёт Codex-воркер по подписке, без OpenRouter.
+    Подсказка нужна только там: вне Orca команды orchestration не существует.
+    """
+
+    def setUp(self):
+        # Команда собрана и язык задан: без Orca хуку сказать нечего
+        super().setUp()
+        self.add_role("pm-orchestrator")
+
+    def test_hint_in_orca(self):
+        hint = run_hook(self.cwd, extra_env={"ORCA_CLI_COMMAND": "orca.exe"}) or ""
+        self.assertIn("orca.exe skills get orchestration", hint)
+        self.assertIn("worker-read", hint)
+
+    def test_no_hint_outside_orca(self):
+        self.assertNotIn("Orca", run_hook(self.cwd) or "")
+
+    def test_visuals_only_with_chat_scratch_dir(self):
+        plain = run_hook(self.cwd, extra_env={"ORCA_CLI_COMMAND": "orca.exe"}) or ""
+        chat = run_hook(self.cwd, extra_env={"ORCA_CLI_COMMAND": "orca.exe", "ORCA_CHAT_SCRATCH_DIR": "x"}) or ""
+        self.assertNotIn("orca-chat-visuals", plain)
+        self.assertIn("orca-chat-visuals", chat)
 
 
 if __name__ == "__main__":
