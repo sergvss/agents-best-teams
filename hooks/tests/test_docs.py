@@ -104,6 +104,41 @@ class TestFailClosed(unittest.TestCase):
                                                 text))
 
 
+class TestMemoryMatrixCoversReadOnlyRoles(unittest.TestCase):
+    """
+    Поле memory включает роли Read/Write/Edit в обход tools. Роль, которой tools
+    запись не дают, держит без записи только MEMORY_MATRIX хука. Новая роль-
+    ревьюер без строки в матрице молча получила бы Edit любого файла.
+    """
+
+    def test_every_read_only_role_with_memory_is_in_the_matrix(self):
+        import sys
+        sys.path.insert(0, os.path.join(REPO, "hooks"))
+        import guard
+        folder = os.path.join(REPO, "templates")
+        for name in sorted(os.listdir(folder)):
+            text = read(os.path.join(folder, name)) if name.endswith(".md") else ""
+            tools = re.search(r"(?m)^tools:(.*)$", text)
+            if not tools or not re.search(r"(?m)^memory:\s*\w", text):
+                continue
+            listed = {t.strip() for t in tools.group(1).split(",")}
+            if not listed & {"Edit", "Write", "MultiEdit"}:
+                with self.subTest(role=name):
+                    self.assertIn(name[:-3], guard.MEMORY_MATRIX)
+
+
+class TestReadOnlyCountInOrchestrator(unittest.TestCase):
+    def test_number_word_matches_the_map(self):
+        # Число словом под картой агентов разошлось с таблицей молча: стояло «Восемь»
+        # при девяти читающих ролях (найдено 03.12.2026)
+        words = {9: "Девять", 10: "Десять", 11: "Одиннадцать", 12: "Двенадцать", 13: "Тринадцать"}
+        text = read(os.path.join(REPO, "templates", "pm-orchestrator.md"))
+        table = text.split("## Карта агентов", 1)[1].split("Третья колонка", 1)[0]
+        count = table.count("ничем — только читает")
+        self.assertIn(count, words, "добавь слово для числа {}".format(count))
+        self.assertIn("**{} ролей не владеют ничем и только читают.**".format(words[count]), text)
+
+
 class TestSkillSize(unittest.TestCase):
     """
     После сжатия контекста Claude Code заново вкладывает скилл, обрезая его

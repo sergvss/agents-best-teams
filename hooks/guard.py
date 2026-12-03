@@ -116,6 +116,10 @@ MEMORY_MATRIX = {
     "unit-economics-analyst": WRITE_TOOLS,
     "investment-analyst": WRITE_TOOLS,
     "vendor-auditor": WRITE_TOOLS,
+    # Ревьюеры текстов вне кода: правовые риски и бренд. Находят и возвращают
+    # автору, сами не правят - как code-reviewer и design-reviewer.
+    "legal-reviewer": WRITE_TOOLS,
+    "brand-keeper": WRITE_TOOLS,
     # browser-tester правит тест-артефакты: в зоне E2E ему открыты все
     # инструменты записи, за её пределами — ни один.
     "browser-tester": WRITE_TOOLS,

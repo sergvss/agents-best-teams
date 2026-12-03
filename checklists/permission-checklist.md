@@ -37,9 +37,17 @@
 | unit-economics-analyst | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
 | investment-analyst | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
 | vendor-auditor | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
+| copywriter | ✓ | ✓ | ✓ | — | ✓ | ✓ | — | — |
+| seo-copywriter | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | веб |
+| kb-writer | ✓ | ✓ | ✓ | — | ✓ | ✓ | — | — |
+| ads-manager | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | веб |
+| web-analyst | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | веб |
+| product-analyst | ✓ | ✓ | ✓ | — | ✓ | ✓ | — | — |
+| legal-reviewer | ✓ | ✓ | ✓ | — | — | — | — | веб |
+| brand-keeper | ✓ | ✓ | ✓ | — | — | — | — | — |
 | external-llm-reviewer | — | — | — | ✓ | — | — | — | — |
 
-В колонке MCP: `browser` — Playwright или аналог, `docs` — сервер документации (`mcp__context7__*` в шаблоне `dev-database`: схему и диалект СУБД сверяют по документации, а не по памяти модели). Прочерк значит, что MCP роли не положен вовсе.
+В колонке MCP: `browser` — Playwright или аналог, `веб` — встроенные WebSearch и WebFetch, `docs` — сервер документации (`mcp__context7__*` в шаблоне `dev-database`: схему и диалект СУБД сверяют по документации, а не по памяти модели). Прочерк значит, что MCP роли не положен вовсе.
 
 **Ключевые ограничения по умолчанию:**
 - `pm-orchestrator` и `code-reviewer` — без Edit/Write (не пишут код, физически не могут). Оркестратор пишет только свою память и ledger задачи в `.agent-ledger/`: Write ему выдаёт поле `memory`, а хук держит зону
@@ -52,6 +60,7 @@
 - `qa-tester` — запись только в тестовые файлы: каталоги `tests`, `test`, `__tests__`, `spec`, `specs`, `__mocks__`, `testdata` и файлы с тестовыми именами (`test_*.py`, `*.test.*`, `*.spec.*`, `*Tests.cs` и другие устойчивые соглашения стеков), плюс системный временный каталог. Своя раскладка дополняется в файле настроек проекта. Каталог E2E в зону не входит, даже внутри `tests/`: у каталога один хозяин, и это `browser-tester`.
 
   Edit и Write у роли законные, поэтому ограничение здесь не про `memory`, а про пути — тот же вывод, что и для `browser-tester`. Граница «только тесты» раньше жила лишь в тексте промпта, и роль её переходила: при мутационной проверке правила продуктовый модуль и, упёршись в лимит ходов, оставляла его сломанным. Временный каталог в зоне ради мутации на копии: без него безопасный способ был бы заблокирован, и остался бы только опасный. Одного каталога `tests/` мало — в JS и TS тесты часто стоят рядом с кодом, и хук, не пускающий туда QA, отключили бы.
+- **Роли вне кода.** `legal-reviewer` и `brand-keeper` — ревьюеры без Edit/Write: находят и возвращают автору, память — только вместе с хуком. Пишущие роли (`copywriter`, `seo-copywriter`, `kb-writer`, `product-analyst`) правят тексты и ТЗ в своей зоне; Bash им не нужен, кроме `seo-copywriter` — проверки и сборка. `ads-manager` и `web-analyst` получают Bash для скриптов к API рекламы и аналитики — и здесь механики нет: хук не отличит скрипт, который читает отчёт, от того, который поднимает ставку. Поэтому деньги держит не текст роли, а доступ: **агенту — токен только на чтение**, а запуск, ставки и бюджеты меняет человек или скрипт с отдельным ключом, которого у агента нет
 - `external-llm-reviewer` — только Bash (вызов CLI-обёртки над внешним LLM API), ничего не пишет в репозиторий — отчёт возвращает в stdout
 
 ---
@@ -81,11 +90,19 @@
 | unit-economics-analyst | default | 15 | high | project + хук |
 | investment-analyst | default | 25 | high | project + хук |
 | vendor-auditor | default | 20 | medium | project + хук |
+| copywriter | acceptEdits | 20 | medium | project |
+| seo-copywriter | acceptEdits | 30 | medium | project |
+| kb-writer | acceptEdits | 25 | medium | project |
+| ads-manager | default | 40 | high | project |
+| web-analyst | acceptEdits | 30 | medium | project |
+| product-analyst | acceptEdits | 25 | high | project |
+| legal-reviewer | default | 30 | high | project + хук |
+| brand-keeper | default | 20 | medium | project + хук |
 | external-llm-reviewer | — | — | — | — |
 
 Что означает каждая колонка:
 
-- **permissionMode** — `acceptEdits` у тех, чья обычная работа состоит из правок класса D (`../principles/03-risk-classes.md`: правки в репозитории обратимы через git). `default` остаётся у `devops` — он ближе всех к операциям класса P: релизы, теги, запуск сервисов. Править `.env` ему при этом нельзя, как и всем: правило `env` роль не различает вовсе; у `local-sysops` по правилу «не уверен — бери строже»; и у десяти ролей без Edit/Write, где поле почти ни на что не влияет — это все, кто только смотрит и считает. Исключение — `pm-orchestrator`: Write для памяти и ledger он получает от `memory`, и `default` здесь значит подтверждение на каждую такую запись, если сессия не в `acceptEdits` или `bypassPermissions`.
+- **permissionMode** — `acceptEdits` у тех, чья обычная работа состоит из правок класса D (`../principles/03-risk-classes.md`: правки в репозитории обратимы через git). `default` остаётся у `devops` — он ближе всех к операциям класса P: релизы, теги, запуск сервисов. Править `.env` ему при этом нельзя, как и всем: правило `env` роль не различает вовсе; у `local-sysops` по правилу «не уверен — бери строже»; и у двенадцати ролей без Edit/Write, где поле почти ни на что не влияет — это все, кто только смотрит и считает. `default` и у `ads-manager`: его Bash ближе всех вне кода к деньгам, и каждая команда — с подтверждением. Исключение — `pm-orchestrator`: Write для памяти и ledger он получает от `memory`, и `default` здесь значит подтверждение на каждую такую запись, если сессия не в `acceptEdits` или `bypassPermissions`.
 - **maxTurns** — бюджет шагов из `../principles/04-orchestration-budgets.md`. Раньше был просьбой в промпте, теперь ограничение механическое. Низкое значение у узких ролей осмысленно само по себе: длинная цепочка у `local-sysops` — это сигнал, что он вылез за свою зону.
 - **effort** — регулятор стоимости, независимый от выбора модели. `high` там, где цена ошибки выше цены прогона (ревью, схема БД, релиз). `low` там, где задача механическая (переводы, документация).
 - **memory** — persistent memory из `../principles/06-memory-hygiene.md`. Про пометку ⚠ — следующий раздел.
@@ -134,7 +151,7 @@
 
 Для агента, у которого Write и Edit и так есть, это ничего не меняет. Для агента, у которого их нет **намеренно**, это тихо ломает главную гарантию роли. Включив `memory: project` у `code-reviewer`, ты получаешь ревьюера, который может править код — ровно то, что вся конструкция роли исключает.
 
-Затронуты тринадцать агентов из девятнадцати:
+Затронуты пятнадцать агентов из двадцати семи:
 
 | Агент | Чего лишён по матрице | Что выдаёт memory |
 |---|---|---|
@@ -148,6 +165,8 @@
 | unit-economics-analyst | Edit, Write | Edit, Write |
 | investment-analyst | Edit, Write | Edit, Write |
 | vendor-auditor | Edit, Write | Edit, Write |
+| legal-reviewer | Edit, Write | Edit, Write |
+| brand-keeper | Edit, Write | Edit, Write |
 | browser-tester | Edit | Edit |
 | devops | Write | Write |
 | local-sysops | Write | Write |

@@ -50,6 +50,7 @@ A methodology and a Claude Code plugin for building software with a **team of AI
 | Critical changes ship on gut feeling | `principles/05` — three models from different vendors, 2-of-3 rule |
 | You need an audit of what is already configured | `checklists/` — permission, context and planning matrices |
 | You want the agent to work through a process instead of improvising | the process skills — `clarify-task`, `start-branch`, `test-first`, `debug-root-cause`, `finish-branch` |
+| The work is not only code: site copy, SEO articles, ads, analytics, legal texts | eight roles outside code — `copywriter`, `seo-copywriter`, `kb-writer`, `ads-manager`, `web-analyst`, `product-analyst`, `legal-reviewer`, `brand-keeper`. Publishing and anything that spends money stays with the human |
 
 ## The development process
 
@@ -217,7 +218,7 @@ principles/    11 principles: philosophy, Tier decomposition, risk classes,
                approval log, mechanical invariants, eval suite,
                untrusted input
 
-templates/     20 role templates
+templates/     28 role templates
                they build:  backend, frontend, database, QA, DevOps,
                             documentation, i18n, local sysops
                they look:   code reviewer, security, design,
@@ -285,7 +286,7 @@ Worth being precise about, because "the docs are in Russian" and "you cannot use
 
 **In English:** this README, [the concepts page](docs/concepts.en.md), the plugin's metadata, and **everything the hooks say to you** — every block reason and every suggested alternative.
 
-**In Russian:** the 11 principles, the 20 role templates, the 9 checklists, the bodies of the skills, the rest of `docs/`, and the Russian README at [README.ru.md](README.ru.md).
+**In Russian:** the 11 principles, the 28 role templates, the 9 checklists, the bodies of the skills, the rest of `docs/`, and the Russian README at [README.ru.md](README.ru.md).
 
 **Choosing the language.** Hook messages exist in both, and the rules are identical either way — language changes what you read, never what is blocked:
 
