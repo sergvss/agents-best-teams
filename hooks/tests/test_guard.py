@@ -436,6 +436,10 @@ class TestEnv(GuardTestCase):
             "grep -lq KEY .env",
             "python -c \"from dotenv import load_dotenv; load_dotenv('.env')\"",
             "python manage.py runserver",
+            # Код сам разбирает .env и печатает ответ API, а не значения: так и положено
+            # работать с ключами. На корпусе из 68 тыс. команд таких окон было больше всего
+            "python -c \"env=dict(l.split('=',1) for l in open('.env.local').read().splitlines()); "
+            "import urllib.request; print(urllib.request.urlopen('https://example.com').status)\"",
         ]:
             with self.subTest(command=command):
                 self.assertAllowed(bash(command))
@@ -1018,7 +1022,9 @@ class TestPackaging(unittest.TestCase):
         `startup|clear` для SessionStart не документирована, а тихо
         переставший совпадать матчер выключает подсказку молча.
         """
-        expected = {"startup", "clear", "resume", "fork"}
+        # compact - не начало сессии, а её продолжение после сжатия контекста:
+        # хук там напоминает прочитать ledger длинной задачи
+        expected = {"startup", "clear", "resume", "fork", "compact"}
         for config in ("hooks.json", "settings.example.json"):
             matchers = {m for e, m, s, _ in self._wiring(config)
                         if s == "session_start.py" and e == "SessionStart"}

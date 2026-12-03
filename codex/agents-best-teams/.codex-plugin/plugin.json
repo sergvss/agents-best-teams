@@ -1,0 +1,35 @@
+{
+  "name": "agents-best-teams",
+  "version": "1.46.0",
+  "description": "Development process for coding agents: clarify the task, plan, work in a branch, test first, debug from the root cause, finish the branch. Process layer only: no protective hooks and no roles. Skills are in Russian.",
+  "author": {
+    "name": "sergvss",
+    "url": "https://github.com/sergvss"
+  },
+  "homepage": "https://github.com/sergvss/agents-best-teams",
+  "repository": "https://github.com/sergvss/agents-best-teams",
+  "license": "MIT",
+  "keywords": [
+    "methodology",
+    "workflow",
+    "tdd",
+    "debugging",
+    "planning",
+    "git-branches",
+    "russian"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "agents-best-teams",
+    "shortDescription": "Development process from request to merged branch",
+    "longDescription": "Process skills and checklists from the agents-best-teams methodology: clarify the task in one round, plan by Tier, branch before editing, red test first, debug from the root cause, finish the branch by the user's choice. Protective hooks and agent roles stay in the Claude Code plugin.",
+    "developerName": "sergvss",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/sergvss/agents-best-teams"
+  }
+}

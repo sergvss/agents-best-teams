@@ -120,6 +120,11 @@ def main():
     cwd = data.get("cwd") or os.getcwd()
     use_project(cwd)
 
+    # После сжатия контекста - только то, что нужно для продолжения работы.
+    # Вопросы начала сессии (язык, сборка команды) здесь были бы шумом
+    if data.get("source") == "compact":
+        return emit(after_compaction(os.environ.get("CLAUDE_PROJECT_DIR") or cwd))
+
     # Дубль установки проверяется до опт-аута и повторяется каждую сессию:
     # это не подсказка, а испорченное поведение, и молчать о нём нельзя,
     # пока его не убрали. Остальное — подсказки, их опт-аут гасит.
@@ -145,11 +150,7 @@ def main():
 
     # Orca - до опт-аута: это не предложение собрать команду, а знание о среде.
     # Вне Orca команды orchestration нет, и подсказка там была бы шумом
-    orca = os.environ.get("ORCA_CLI_COMMAND")
-    if orca:
-        parts.append(msg("session.orca", orca=orca))
-        if os.environ.get("ORCA_CHAT_SCRATCH_DIR"):
-            parts.append(msg("session.orca_visuals"))
+    parts.extend(orca_hints())
 
     if os.path.exists(os.path.join(cwd, OPT_OUT)):
         return emit(parts)
@@ -158,6 +159,35 @@ def main():
         parts.append(msg("session.team_setup"))
 
     return emit(parts)
+
+
+def orca_hints():
+    """Подсказки для сессии в Orca; вне Orca команды orchestration нет."""
+    orca = os.environ.get("ORCA_CLI_COMMAND")
+    if not orca:
+        return []
+    parts = [msg("session.orca", orca=orca)]
+    if os.environ.get("ORCA_CHAT_SCRATCH_DIR"):
+        parts.append(msg("session.orca_visuals"))
+    return parts
+
+
+def after_compaction(project):
+    """
+    Сжатие стёрло часть разговора: счёт раундов, сделанные шаги. Они живут в
+    ledger - напоминание его прочитать. calls.md без ledger задачи - не повод:
+    это журнал хука, а не задача в работе.
+    """
+    folder = os.path.join(project, ".agent-ledger")
+    try:
+        ledgers = sorted(n for n in os.listdir(folder) if n.endswith(".md") and n != "calls.md")
+    except OSError:
+        ledgers = []
+    parts = []
+    if ledgers:
+        parts.append(msg("session.compact_ledger",
+                         files=", ".join(".agent-ledger/" + n for n in ledgers)))
+    return parts + orca_hints()
 
 
 def emit(parts):

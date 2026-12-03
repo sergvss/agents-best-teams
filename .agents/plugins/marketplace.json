@@ -1,0 +1,20 @@
+{
+  "name": "sergvss",
+  "interface": {
+    "displayName": "sergvss"
+  },
+  "plugins": [
+    {
+      "name": "agents-best-teams",
+      "source": {
+        "source": "local",
+        "path": "./codex/agents-best-teams"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

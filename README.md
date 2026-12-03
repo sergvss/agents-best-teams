@@ -119,7 +119,7 @@ Not everything starts working the moment you install. The precise picture:
 
 **Activation comes first.** After installing, Claude Code prints either `Plugin is now active.` or `Run /reload-plugins to activate.` In the second case nothing works until you run that command.
 
-**On macOS and Linux the hooks will most likely stay silent.** The configuration names `python`, while those systems name the binary `python3` — the hook never starts, and nothing tells you. Every occurrence needs changing, not just the first: there are twenty of them per configuration file, and fixing one block leaves the log, the retry counter, the review gate and the startup prompt silent. The command to do it is in [hooks/README.md](hooks/README.md).
+**On macOS and Linux the hooks will most likely stay silent.** The configuration names `python`, while those systems name the binary `python3` — the hook never starts, and nothing tells you. Every occurrence needs changing, not just the first: there are twenty-one of them per configuration file, and fixing one block leaves the log, the retry counter, the review gate and the startup prompt silent. The command to do it is in [hooks/README.md](hooks/README.md).
 
 ### The roles need a separate step
 
@@ -139,6 +139,8 @@ The skill reads your stack, proposes a roster, copies the templates and adapts t
 
 **The role catalogue — who does what** — [templates/README.md](templates/README.md).
 **The concepts you will meet — Tier, risk classes, 2-of-3, agent memory** — [docs/concepts.en.md](docs/concepts.en.md).
+**Codex:** the development process — nine skills — installs as a Codex plugin: `codex plugin marketplace add sergvss/agents-best-teams`, then `codex plugin add agents-best-teams@sergvss`. Hooks and roles stay Claude Code only — [why](docs/install.md#codex).
+
 **Other platforms and manual installation** — [docs/install.md](docs/install.md).
 **First run, step by step** — [docs/quick-start.md](docs/quick-start.md).
 **Subagents, agent teams, workflows and skills: which to pick** — [docs/claude-code-mechanisms.md](docs/claude-code-mechanisms.md).

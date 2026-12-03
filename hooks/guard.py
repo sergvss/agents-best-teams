@@ -1299,8 +1299,18 @@ def executed_substitutions(command):
     return found
 
 
-# Вывод значения в коде интерпретатора: загрузка dotenv без вывода разрешена
-OUTPUT_CALL = re.compile(r"\b(print|pprint|console\.(log|info|error|dir)|puts|echo|printf|write|dump)\s*\(?")
+# Вывод содержимого .env в коде интерпретатора: упоминание файла внутри вызова вывода -
+# print(open('.env').read()), console.log(readFileSync('.env')), print(dotenv_values('.env')).
+# Код, который сам разбирает .env и печатает ответ API, значений не выводит: на корпусе
+# из 68 тыс. реальных команд это был главный источник ложных окон (03.12.2026)
+OUTPUT_OF_ENV = re.compile(r"\b(print|pprint|console\.(log|info|error|dir)|puts|echo|printf|write|dump)\b"
+                           r"\s*\(?[^;\n]{0,160}?(?<![\w.-])\.env")
+
+
+def prints_env(code):
+    return any(is_protected_env(m.group(0)[m.group(0).rfind(".env"):] + rest)
+               for m in OUTPUT_OF_ENV.finditer(code)
+               for rest in [re.match(r"(?:\.[\w-]+)*", code[m.end():]).group(0)])
 
 
 # Ключи у каждого интерпретатора свои: у php -r - это код, у node и ruby - подключение
@@ -1432,8 +1442,7 @@ def check_env_bash(tokens):
     # без вывода значений - разрешённый способ работать с секретами
     if command in INTERPRETERS:
         code, prints_result = inline_code(command, args)
-        quiet_load = "dotenv" in code and not prints_result and not OUTPUT_CALL.search(code)
-        if code and not quiet_load and mentions_protected_env(code):
+        if code and mentions_protected_env(code) and (prints_result or prints_env(code)):
             confirm(msg("env.read", path=".env"))
 
     # Правка на месте, удаление, запись через tee и подобное.

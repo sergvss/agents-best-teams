@@ -778,6 +778,18 @@ MESSAGES = {
               "then `{orca} orchestration worker-read --dispatch <id> --full --json`.\n"
               "- Do not run more than three rounds: after that the human decides.",
     },
+    "session.compact_ledger": {
+        "ru": "Контекст только что сжат, а в проекте есть ledger длинной задачи: {files}. Прежде чем "
+              "продолжать, прочитай его и .agent-ledger/calls.md: после сжатия память разговора неполна. "
+              "Отмеченное [x] не поручай заново, номер раунда ревью бери из ledger, а не из памяти. "
+              "Вызов в calls.md без строки в «Шагах» значит, что результат потерян: найди его в git и "
+              "рабочей копии, прежде чем поручать снова.",
+        "en": "The context was just compacted, and the project has a long-task ledger: {files}. Before you "
+              "go on, read it and .agent-ledger/calls.md: after compaction the conversation memory is "
+              "incomplete. Do not assign again what is marked [x], take the review round number from the "
+              "ledger rather than from memory. A call in calls.md with no line under «Steps» means its result "
+              "was lost: look for it in git and the working tree before assigning it again.",
+    },
     "session.orca_visuals": {
         "ru": "В чате Orca план Tier 3 и итоговый отчёт можно показать страницей - скилл orca-chat-visuals. "
               "Это локальный файл, а не публикация.",

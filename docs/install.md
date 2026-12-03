@@ -73,12 +73,26 @@ printf 'ru\n' > "$PROJECT/.claude/.abt-lang"
 
 ### Codex
 
+Для Codex есть отдельный плагин - только слой процесса. Он лежит в [codex/agents-best-teams/](../codex/agents-best-teams/), каталог для Codex - [.agents/plugins/marketplace.json](../.agents/plugins/marketplace.json).
+
 ```bash
-git clone https://github.com/sergvss/agents-best-teams.git
-cd agents-best-teams
-mkdir -p ~/.codex/skills/agents-best-teams
-cp -r templates principles checklists ~/.codex/skills/agents-best-teams/
+# Каталог прямо из GitHub (или локальный путь к клону: codex plugin marketplace add ./agents-best-teams)
+codex plugin marketplace add sergvss/agents-best-teams
+codex plugin add agents-best-teams@sergvss
+# Проверка: у плагина статус installed, enabled
+codex plugin list --marketplace sergvss
 ```
+
+Обновить: `codex plugin marketplace upgrade sergvss`. Удалить: `codex plugin remove agents-best-teams@sergvss`.
+
+**Что входит.** Девять скиллов процесса: `clarify-task`, `test-first`, `debug-root-cause`, `start-branch`, `finish-branch`, `implementation-path`, `planning-checklist`, `context-checklist`, `tool-checklist`. Codex выбирает скилл по описанию сам. Полный чек-лист лежит рядом со скиллом, в `references/`. Текст переписан там, где механика Claude Code в Codex не работает: работа роли - отдельному агенту через `spawn_agent`, вместо окна хука - вопрос пользователю, `rg` и `apply_patch` вместо инструментов Grep, Read и Edit, worktree - через `codex --worktree` или `git worktree add`.
+
+**Чего нет.**
+- **Защитных хуков.** В Codex у хука нет окна подтверждения `ask`: правила «спроси человека» пришлось бы переделать в отказ, а это другая защита. Защиту в Codex дают его песочница и правила одобрения.
+- **Ролей.** У роли Codex нельзя задать свои права: ревьюер получил бы запись наравне с разработчиком, а матрица прав - основа ролей методологии.
+- **Скиллов про роли и хуки:** `setup-agent-team`, `diagnose-hooks`, `permission-checklist`.
+
+Пакет генерируется из `skills/` и `checklists/`. После их правки или смены `VERSION` пересобери его: `python -X utf8 scripts/build_codex_plugin.py`. Тест `hooks/tests/test_codex_package.py` падает, если пакет устарел.
 
 ### Cursor
 

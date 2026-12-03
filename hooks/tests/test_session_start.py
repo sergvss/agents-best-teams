@@ -330,6 +330,46 @@ class TestNoVerifyReminder(SessionStartTestCase):
         self.assertNotIn("verify.py", run_hook(self.cwd) or "")
 
 
+class TestAfterCompaction(SessionStartTestCase):
+    """
+    После сжатия контекста память разговора неполна: счёт раундов ревью и то, что
+    уже сделано, живут только в ledger. Хук напоминает его прочитать - и молчит
+    о сборке команды и языке: это вопросы начала сессии, а не её середины.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.add_role("pm-orchestrator")
+
+    def add_ledger(self, name, text="# Ledger\n"):
+        folder = os.path.join(self.cwd, ".agent-ledger")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, name), "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def test_reminds_to_read_the_ledger(self):
+        self.add_ledger("achievements.md")
+        self.add_ledger("calls.md")
+        hint = run_hook(self.cwd, source="compact") or ""
+        self.assertIn(".agent-ledger/achievements.md", hint)
+        self.assertIn("calls.md", hint)
+
+    def test_silent_without_a_ledger(self):
+        self.assertIsNone(run_hook(self.cwd, source="compact"))
+
+    def test_calls_log_alone_is_not_a_ledger(self):
+        self.add_ledger("calls.md")
+        self.assertIsNone(run_hook(self.cwd, source="compact"))
+
+    def test_no_start_questions_after_compaction(self):
+        # Команды нет и язык не выбран - но после сжатия об этом не спрашивают
+        os.remove(os.path.join(self.cwd, ".claude", "agents", "pm-orchestrator.md"))
+        self.add_ledger("task.md")
+        hint = run_hook(self.cwd, source="compact", extra_env={"ABT_LANG": ""}) or ""
+        self.assertIn("task.md", hint)
+        self.assertNotIn("setup-agent-team", hint)
+
+
 class TestOrca(SessionStartTestCase):
     """
     В Orca второе мнение на ревью даёт Codex-воркер по подписке, без OpenRouter.
