@@ -67,6 +67,43 @@ class TestPlanFormatCopies(unittest.TestCase):
         self.assertEqual(blocks[0], blocks[1])
 
 
+class TestFailClosed(unittest.TestCase):
+    """
+    Хук, не уложившийся в свой таймаут, пропускает вызов, если у него нет
+    "onFailure": "block" (Claude Code с 2.1.295). Проверено пробой 03.12.2026:
+    хук, спящий дольше таймаута, без поля пропустил команду, с полем - остановил.
+    Защитные хуки до вызова должны отказывать закрыто, подсказчик branch_hint - нет.
+    """
+
+    PROTECTIVE = ("guard.py", "review_gate.py", "retry_guard.py")
+
+    def test_protective_pre_hooks_block_on_failure(self):
+        import json
+        for name in ("hooks.json", "settings.example.json"):
+            config = json.loads(read(os.path.join(REPO, "hooks", name)))
+            for group in config["hooks"]["PreToolUse"]:
+                for hook in group["hooks"]:
+                    script = " ".join(hook.get("args", []) + [hook.get("command", "")])
+                    if any(p in script for p in self.PROTECTIVE):
+                        with self.subTest(config=name, hook=script):
+                            self.assertEqual(hook.get("onFailure"), "block")
+
+    def test_env_block_does_not_suggest_printing_secrets(self):
+        # Всё, что агент прочитал, уходит модели: совет «cat .env» в тексте запрета
+        # обходит то, ради чего запрет стоит
+        sys_path = os.path.join(REPO, "hooks")
+        import sys
+        sys.path.insert(0, sys_path)
+        import messages
+        for key in ("env.write", "env.shell"):
+            for lang in ("ru", "en"):
+                with self.subTest(key=key, lang=lang):
+                    text = messages.MESSAGES[key][lang]
+                    self.assertIsNone(re.search(r"(?i)cat \.env|grep KEY \.env|прочитать \.env можно|"
+                                                r"чтение не ограничено|reading \.env is fine|reading is not restricted",
+                                                text))
+
+
 class TestSkillSize(unittest.TestCase):
     """
     После сжатия контекста Claude Code заново вкладывает скилл, обрезая его
@@ -198,7 +235,8 @@ class TestCountsMatchReality(unittest.TestCase):
         # человек на macOS и Linux меняет их все, и устаревшее число оставит
         # часть хуков молчать. Каждый новый хук это число меняет.
         words = {12: ("twelve", "двенадцать"), 15: ("fifteen", "пятнадцать"), 16: ("sixteen", "шестнадцать"),
-                 18: ("eighteen", "восемнадцать"), 19: ("nineteen", "девятнадцать")}
+                 18: ("eighteen", "восемнадцать"), 19: ("nineteen", "девятнадцать"),
+                 20: ("twenty", "двадцать")}
         counts = {read(os.path.join(REPO, "hooks", name)).count('"command": "python"')
                   for name in ("hooks.json", "settings.example.json")}
         self.assertEqual(len(counts), 1, "конфигурации расходятся по числу хуков")

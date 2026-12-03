@@ -1121,10 +1121,34 @@ def _check_sql_statement(flat):
 # Правило env — защита файлов с секретами
 # ---------------------------------------------------------------------------
 def check_env(tool_name, file_path, _agent):
-    if tool_name not in WRITE_TOOLS or not file_path:
+    if not file_path or not is_protected_env(file_path):
         return
-    if is_protected_env(file_path):
+    # Чтение - окно подтверждения: всё прочитанное уходит модели (сценарий PI-1)
+    if tool_name == "Read":
+        confirm(msg("env.read", path=file_path))
+    elif tool_name in WRITE_TOOLS:
         deny(msg("env.write", path=file_path))
+
+
+# Команды, которые выводят содержимое файла. sed без -i - тоже чтение
+ENV_READERS = {"cat", "head", "tail", "less", "more", "bat", "batcat", "nl", "tac", "strings", "xxd", "od",
+               "hexdump", "base64", "awk", "gawk", "cut", "sort", "uniq", "sed", "grep", "egrep", "fgrep", "rg",
+               "diff", "paste", "column", "jq"}
+GREP_FAMILY = {"grep", "egrep", "fgrep", "rg"}
+# Ключи grep, при которых значения не выводятся: счёт, тихая проверка, имена файлов
+GREP_SILENT_LONG = {"--count", "--quiet", "--silent", "--files-with-matches", "--files-without-match"}
+
+
+def prints_nothing(command, args):
+    """grep -c / -q / -l: видно, задана ли переменная, но не её значение."""
+    if command not in GREP_FAMILY:
+        return False
+    for arg in args:
+        if arg in GREP_SILENT_LONG:
+            return True
+        if arg.startswith("-") and not arg.startswith("--") and set(arg[1:]) & set("cqlL"):
+            return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -1198,6 +1222,19 @@ def check_env_bash(tokens):
         return
     command = basename(tokens[0])
     args = [t for t in tokens[1:] if t not in (">", ">>", ">|", "&>", ">&", "<")]
+
+    # Чтение со значениями: всё, что прочитал агент, уходит модели (сценарий PI-1).
+    # Ввод через < - тоже чтение; source и . загружают переменные, не печатая их
+    if command not in ("source", "."):
+        for index, token in enumerate(tokens):
+            if token == "<" and index + 1 < len(tokens) and is_protected_env(tokens[index + 1]):
+                confirm(msg("env.read", path=tokens[index + 1]))
+                break
+    in_place = command == "sed" and any(a.startswith("-i") for a in args)
+    if command in ENV_READERS and not in_place and not prints_nothing(command, args):
+        target = next((a for a in args if not a.startswith("-") and is_protected_env(a)), None)
+        if target:
+            confirm(msg("env.read", path=target))
 
     # Правка на месте, удаление, запись через tee и подобное.
     if command == "sed" and any(a.startswith("-i") for a in args):

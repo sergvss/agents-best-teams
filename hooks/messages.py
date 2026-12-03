@@ -545,7 +545,8 @@ MESSAGES = {
               "Причина блокировки: .env содержит ключи и пароли. Изменение вслепую ломает "
               "окружение, а случайная запись секрета не в тот файл может утечь в git.\n\n"
               "Альтернативы:\n"
-              "  1. Прочитать .env можно — хук блокирует только запись\n"
+              "  1. Проверить, задана ли переменная, можно без вывода значения: grep -c '^KEY=' .env. "
+              "Значения не выводи: всё, что прочитал агент, уходит модели\n"
               "  2. Нужную переменную добавь в .env.example, значение перенесёт владелец\n"
               "  3. Если правка действительно нужна — сделай её сам, вне агента",
         "en": "BLOCKED [P/Privileged]: writing to {path} — editing a file that holds secrets.\n\n"
@@ -553,7 +554,8 @@ MESSAGES = {
               "the environment, and a secret accidentally written into the wrong file can "
               "leak into git.\n\n"
               "Alternatives:\n"
-              "  1. Reading .env is fine — the hook blocks writes only\n"
+              "  1. Check whether a variable is set without printing its value: grep -c '^KEY=' .env. "
+              "Do not print values: whatever the agent reads goes to the model\n"
               "  2. Add the variable you need to .env.example; the owner will fill in the value\n"
               "  3. If the edit really is needed — make it yourself, outside the agent",
     },
@@ -562,7 +564,8 @@ MESSAGES = {
               "Причина блокировки: .env содержит ключи и пароли. Перезапись через "
               "оболочку так же необратима, как через редактор, и так же ломает окружение.\n\n"
               "Альтернативы:\n"
-              "  1. Чтение не ограничено: cat .env, grep KEY .env работают\n"
+              "  1. Проверить, задана ли переменная, можно без вывода значения: grep -c '^KEY=' .env. "
+              "Значения не выводи: всё, что прочитал агент, уходит модели\n"
               "  2. Нужную переменную добавь в .env.example, значение перенесёт владелец\n"
               "  3. Если правка действительно нужна — сделай её сам, вне агента",
         "en": "BLOCKED [P/Privileged]: {path} — {how}.\n\n"
@@ -570,9 +573,26 @@ MESSAGES = {
               "shell is just as irreversible as through an editor, and breaks the environment "
               "just the same.\n\n"
               "Alternatives:\n"
-              "  1. Reading is not restricted: cat .env, grep KEY .env both work\n"
+              "  1. Check whether a variable is set without printing its value: grep -c '^KEY=' .env. "
+              "Do not print values: whatever the agent reads goes to the model\n"
               "  2. Add the variable you need to .env.example; the owner will fill in the value\n"
               "  3. If the edit really is needed — make it yourself, outside the agent",
+    },
+    "env.read": {
+        "ru": "CONFIRM [P/Privileged]: чтение {path} - значения секретов попадут модели.\n\n"
+              "Чем опасно: всё, что прочитал агент, уходит модели и остаётся в истории сессии. "
+              "Ключ, показанный в выводе, надо считать утёкшим.\n\n"
+              "Альтернативы:\n"
+              "  1. Задана ли переменная - без значения: grep -c '^KEY=' .env\n"
+              "  2. Код загружает .env сам (load_dotenv, dotenv.config) и значения не печатает\n"
+              "  3. Значение действительно нужно агенту - подтвердите чтение",
+        "en": "CONFIRM [P/Privileged]: reading {path} - secret values will reach the model.\n\n"
+              "Why it is risky: whatever the agent reads goes to the model and stays in the session "
+              "history. A key that appears in the output should be treated as leaked.\n\n"
+              "Alternatives:\n"
+              "  1. Check whether a variable is set without its value: grep -c '^KEY=' .env\n"
+              "  2. Let the code load .env itself (load_dotenv, dotenv.config) without printing values\n"
+              "  3. The agent really needs the value - confirm the read",
     },
     "env.how_redirect": {
         "ru": "перезапись через перенаправление вывода",

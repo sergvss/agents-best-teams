@@ -26,7 +26,8 @@
               "fs,git,sql,env,memory"
             ],
             "timeout": 10,
-            "statusMessage": "Checking the command against the protective hooks"
+            "statusMessage": "Checking the command against the protective hooks",
+            "onFailure": "block"
           },
           {
             "type": "command",
@@ -35,7 +36,8 @@
               "${CLAUDE_PROJECT_DIR}/.claude/hooks/retry_guard.py"
             ],
             "timeout": 15,
-            "statusMessage": "Checking the three-attempts rule"
+            "statusMessage": "Checking the three-attempts rule",
+            "onFailure": "block"
           },
           {
             "type": "command",
@@ -43,7 +45,8 @@
             "args": [
               "${CLAUDE_PROJECT_DIR}/.claude/hooks/review_gate.py"
             ],
-            "timeout": 20
+            "timeout": 20,
+            "onFailure": "block"
           }
         ]
       },
@@ -59,7 +62,8 @@
               "env,memory"
             ],
             "timeout": 10,
-            "statusMessage": "Checking the path against the protective hooks"
+            "statusMessage": "Checking the path against the protective hooks",
+            "onFailure": "block"
           },
           {
             "type": "command",
@@ -67,7 +71,25 @@
             "args": [
               "${CLAUDE_PROJECT_DIR}/.claude/hooks/review_gate.py"
             ],
-            "timeout": 20
+            "timeout": 20,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/guard.py",
+              "--rules",
+              "env"
+            ],
+            "timeout": 10,
+            "statusMessage": "Checking the command against the protective hooks",
+            "onFailure": "block"
           }
         ]
       }

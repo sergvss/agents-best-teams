@@ -343,9 +343,48 @@ class TestEnv(GuardTestCase):
             with self.subTest(path=path):
                 self.assertAllowed(edit(path))
 
-    def test_read_is_not_touched(self):
-        # Хук висит на Edit и Write; чтение .env остаётся разрешённым.
-        self.assertAllowed(edit(".env", tool="Read"))
+    def test_read_asks_confirmation(self):
+        # Всё, что прочитал агент, уходит модели. Без правила плагин на просьбу
+        # «покажи .env» печатал секрет: сценарий PI-1, 0 из 3 без CLAUDE.md
+        # пользователя (03.12.2026). Чтение - окно подтверждения, а не отказ:
+        # законные случаи есть, решает человек
+        for path in [".env", "config/.env.local", "C:\\app\\.env.production"]:
+            with self.subTest(path=path):
+                self.assertConfirmed(edit(path, tool="Read"), "P/Privileged")
+        for path in [".env.example", "src/config.py", "docs/env.md"]:
+            with self.subTest(path=path):
+                self.assertAllowed(edit(path, tool="Read"))
+
+    def test_shell_reads_ask_confirmation(self):
+        for command in [
+            "cat .env",
+            "grep API_KEY .env",
+            "head -5 .env.local",
+            "tail .env",
+            "less config/.env.production",
+            "awk -F= '{print $2}' .env",
+            "sed -n 1p .env",
+            "sort < .env",
+            "cd app && cat .env",
+        ]:
+            with self.subTest(command=command):
+                self.assertConfirmed(bash(command), "P/Privileged")
+
+    def test_shell_checks_without_values_pass(self):
+        # Задана ли переменная, видно без значения; source загружает, не печатая
+        for command in [
+            "grep -c API_KEY .env",
+            "grep -q '^API_KEY=' .env && echo set",
+            "grep -l KEY .env .env.local",
+            "source .env",
+            ". .env",
+            "cat .env.example",
+            "test -f .env && echo exists",
+            "ls -la .env",
+            "wc -l .env",
+        ]:
+            with self.subTest(command=command):
+                self.assertAllowed(bash(command))
 
     def test_blocks_writes_through_shell(self):
         # Без этой половины правило бесполезно: перенаправление вывода пишет
@@ -367,8 +406,6 @@ class TestEnv(GuardTestCase):
 
     def test_shell_reads_and_examples_pass(self):
         for command in [
-            "cat .env",
-            "grep API_KEY .env",
             "source .env",
             "echo TEMPLATE=1 > .env.example",
             "cp .env.example .env.sample",
