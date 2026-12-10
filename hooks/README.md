@@ -275,11 +275,11 @@ mkdir -p .claude && printf 'ru\n' > .claude/.abt-lang
 Запись идёт в `.claude/approval-log.jsonl` в корне проекта (`CLAUDE_PROJECT_DIR`), по строке на действие:
 
 ```json
-{"at": "2026-08-27T11:15:05", "risk": "W", "what": "git-push", "detail": "git push origin main", "ok": true, "agent": "devops", "tool": "Bash", "session": "deadbeef"}
-{"at": "2026-08-27T11:16:40", "risk": "P", "what": "db-write", "detail": "psql -c \"DELETE FROM users WHERE id = 1\"", "ok": false, "agent": "", "tool": "Bash", "session": "deadbeef"}
+{"at": "2026-08-27T11:15:05", "risk": "W", "what": "git-push", "detail": "git push origin main", "ok": true, "agent": "devops", "mode": "default", "tool": "Bash", "session": "deadbeef"}
+{"at": "2026-08-27T11:16:40", "risk": "P", "what": "db-write", "detail": "psql -c \"DELETE FROM users WHERE id = 1\"", "ok": false, "agent": "", "mode": "bypassPermissions", "tool": "Bash", "session": "deadbeef"}
 ```
 
-Пустое поле `agent` означает, что действие выполнено в главном потоке, а не ролью.
+Пустое поле `agent` означает, что действие выполнено в главном потоке, а не ролью. Поле `mode` — режим разрешений: в `bypassPermissions` окна подтверждения не было, и действие прошло без взгляда человека.
 
 Метки в поле `what` — устойчивые идентификаторы и от языка сообщений не зависят. Журнал это запись, а не сообщение: если бы метки переводились, один файл после смены `ABT_LANG` содержал бы записи на двух языках, и по нему нельзя было бы ни искать, ни считать.
 

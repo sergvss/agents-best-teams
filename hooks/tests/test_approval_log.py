@@ -104,6 +104,16 @@ class TestWhatGetsLogged(ApprovalLogTestCase):
         self.assertEqual(found[0]["risk"], "P")
         self.assertEqual(found[0]["risk"], "P")
 
+    def test_permission_mode_is_recorded(self):
+        # Режим показывает, мог ли человек увидеть действие: в bypassPermissions окна
+        # не было, в default подтверждение шло через человека. Идея - ARTEX: у каждого
+        # одобрения записано, кто решил
+        data = {"hook_event_name": "PostToolUse", "tool_name": "Bash",
+                "tool_input": {"command": "git push origin main"}, "cwd": self.cwd,
+                "session_id": "abcdef1234", "permission_mode": "bypassPermissions"}
+        self.assertEqual(run_hook(data, self.cwd).returncode, 0)
+        self.assertEqual(entries(self.cwd)[0]["mode"], "bypassPermissions")
+
     def test_role_is_recorded_when_action_came_from_one(self):
         found = self.log("Bash", {"command": "git commit -m x"}, agent="devops")
         self.assertEqual(found[0]["agent"], "devops")

@@ -175,6 +175,9 @@ def main():
         "ok": data.get("hook_event_name") != "PostToolUseFailure",
         # Пусто — значит действие выполнено в главном потоке, а не ролью.
         "agent": data.get("agent_type") or "",
+        # Режим разрешений: в bypassPermissions окна подтверждения не было, и действие
+        # прошло без взгляда человека. Для аудита это разные события
+        "mode": data.get("permission_mode") or "",
         "tool": data.get("tool_name") or "",
         "session": (data.get("session_id") or "")[:8],
     }
