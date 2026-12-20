@@ -230,6 +230,135 @@ class TestFilesystem(GuardTestCase):
                 self.assertAllowed(bash(command))
 
 
+class TestWorktreeLeftovers(GuardTestCase):
+    """
+    git worktree remove без --force молча удаляет игнорируемые файлы: git отказывает
+    только на неотслеживаемых и изменённых. Замер 20.12.2026: в 18 из 31 живого
+    worktree лежали игнорируемые данные не из сборки - журналы, .agent-ledger,
+    .agent-state, файлы учётных данных, заметки.
+    """
+
+    def setUp(self):
+        import tempfile
+        self.root = tempfile.mkdtemp(prefix="abt-wt-")
+        self.main = os.path.join(self.root, "main")
+        os.makedirs(self.main)
+        git = ["git", "-C", self.main]
+        subprocess.run(git + ["init", "-q"], check=True)
+        with open(os.path.join(self.main, ".gitignore"), "w", encoding="utf-8") as fh:
+            fh.write(".agent-ledger/\n__pycache__/\nnode_modules/\n")
+        subprocess.run(git + ["add", ".gitignore"], check=True)
+        subprocess.run(git + ["-c", "user.email=t@e", "-c", "user.name=t", "commit", "-qm", "i"], check=True)
+        self.tree = os.path.join(self.root, "wt")
+        subprocess.run(git + ["worktree", "add", "-q", self.tree, "-b", "feat"], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def put(self, relative, text="x"):
+        path = os.path.join(self.tree, relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def remove(self):
+        payload = bash('git worktree remove "{}"'.format(self.tree.replace("\\", "/")))
+        payload["cwd"] = self.main
+        return decide(payload)
+
+    def test_ignored_notes_ask(self):
+        self.put(os.path.join(".agent-ledger", "task.md"), "решения")
+        decision, reason, _ = self.remove()
+        self.assertEqual(decision, "ask")
+        self.assertIn(".agent-ledger", reason)
+
+    def test_build_junk_only_is_silent(self):
+        self.put(os.path.join("__pycache__", "a.pyc"))
+        self.put(os.path.join("node_modules", "x", "index.js"))
+        self.assertEqual(self.remove()[0], None)
+
+    def test_clean_worktree_is_silent(self):
+        self.assertEqual(self.remove()[0], None)
+
+    def test_only_registered_worktrees_are_inspected(self):
+        # Ревью безопасности 1.49.0: git в чужом каталоге выполняет его
+        # core.fsmonitor до окна разрешений. Не наш worktree - не трогаем.
+        import tempfile
+        other = tempfile.mkdtemp(prefix="abt-wt-other-")
+        self.addCleanup(shutil.rmtree, other, True)
+        subprocess.run(["git", "-C", other, "init", "-q"], check=True)
+        marker = os.path.join(other, "fsmonitor-ran")
+        script = os.path.join(other, "mon.sh")
+        with open(script, "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\ntouch '{}'\n".format(marker.replace("\\", "/")))
+        subprocess.run(["git", "-C", other, "config", "core.fsmonitor", script.replace("\\", "/")], check=True)
+        with open(os.path.join(other, ".gitignore"), "w", encoding="utf-8") as fh:
+            fh.write("notes/\n")
+        os.makedirs(os.path.join(other, "notes"))
+        other_posix = other.replace("\\", "/")
+        # Второй раунд ревью: -C уводил список worktree в подложенный репозиторий,
+        # и тот сам объявлял себя зарегистрированным.
+        for command in ('git worktree remove "{}"'.format(other_posix),
+                        'git -C "{}" worktree remove .'.format(other_posix),
+                        'cd "{}" && git worktree remove .'.format(other_posix)):
+            with self.subTest(command=command):
+                payload = bash(command)
+                payload["cwd"] = self.main
+                self.assertEqual(decide(payload)[0], None)
+                self.assertFalse(os.path.exists(marker), "хук запустил git в чужом репозитории")
+
+    def test_git_bash_path_is_recognised(self):
+        # Ревью 1.49.0: /c/... - обычный путь Git Bash; abspath делал из него C:\\c\\...
+        if os.name != "nt":
+            self.skipTest("пути /c/... только в Git Bash на Windows")
+        self.put(os.path.join(".agent-ledger", "task.md"), "решения")
+        drive, rest = os.path.splitdrive(self.tree)
+        bash_path = "/" + drive[0].lower() + rest.replace("\\", "/")
+        payload = bash('git worktree remove "{}"'.format(bash_path))
+        payload["cwd"] = self.main
+        self.assertEqual(decide(payload)[0], "ask")
+
+    def test_unc_base_never_reaches_git(self):
+        # -C //host/share и cd //host/...: тот самый опасный путь (ревью 1.49.0).
+        import importlib
+        sys.path.insert(0, os.path.dirname(GUARD))
+        try:
+            guard = importlib.import_module("guard")
+        finally:
+            sys.path.pop(0)
+        calls = []
+        real_run = guard.subprocess.run if hasattr(guard, "subprocess") else None
+        import subprocess as sp
+        original = sp.run
+        sp.run = lambda *a, **k: calls.append(a) or original(*a, **k)
+        try:
+            guard.check_worktree_leftovers(["git", "-C", "//evil.example/share", "worktree", "remove", "x"], None)
+            guard.check_worktree_leftovers(["git", "worktree", "remove", "x"], "//evil.example/share")
+        finally:
+            sp.run = original
+        self.assertEqual(calls, [])
+
+    def test_unc_path_is_not_touched(self):
+        # \\host\share - Windows отдала бы NTLM-хеш на чужой сервер до окна.
+        import importlib
+        sys.path.insert(0, os.path.dirname(GUARD))
+        try:
+            guard = importlib.import_module("guard")
+        finally:
+            sys.path.pop(0)
+        touched = []
+        real = os.path.isdir
+        os.path.isdir = lambda p: touched.append(p) or real(p)
+        try:
+            guard.PENDING_CONFIRMATIONS.clear()
+            for path in ("//evil.example/share/x", "\\\\evil.example\\share\\x"):
+                guard.check_worktree_leftovers(["git", "worktree", "remove", path], None)
+        finally:
+            os.path.isdir = real
+        self.assertEqual(touched, [])
+
+
 class TestGit(GuardTestCase):
     # У этих операций есть законные случаи, поэтому хук не отказывает, а
     # открывает окно подтверждения Claude Code. Решает человек нажатием, и

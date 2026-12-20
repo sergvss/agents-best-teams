@@ -11,7 +11,7 @@
 | Правило | Инструмент | Что ловит | Исход | Класс |
 |---|---|---|---|---|
 | `fs` | Bash | `rm -rf` по корню, `~`, `.`, `..`, маске или пути с переменной | отказ | P |
-| `git` | Bash | `push --force` и `+рефспек`, `--mirror`, удаление ветки на сервере, `reset --hard`, `clean` без сухого прогона и без интерактивного выбора, `checkout -- .` и `restore .`, `branch -D` и `worktree remove --force` | окно подтверждения | P / W |
+| `git` | Bash | `push --force` и `+рефспек`, `--mirror`, удаление ветки на сервере, `reset --hard`, `clean` без сухого прогона и без интерактивного выбора, `checkout -- .` и `restore .`, `branch -D` и `worktree remove --force`; `worktree remove` без `--force`, если в worktree есть игнорируемые данные не из сборки (git удаляет их молча) | окно подтверждения | P / W |
 | `sql` | Bash | `DELETE` и `UPDATE` без `WHERE` | отказ | P |
 | `sql` | Bash | `DROP` любого объекта и `ALTER TABLE … DROP`; `TRUNCATE` | окно подтверждения | P |
 | `env` | Bash, Edit, Write | запись в `.env` и `.env.*` — и редактором, и через оболочку. Кроме примеров: `.env.example`, `.env.sample`, `.env.template`, `.env.dist` | отказ | P |

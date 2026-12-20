@@ -1124,6 +1124,95 @@ def is_abbrev(arg, option, shortest):
     return len(arg) >= shortest and option.startswith(arg)
 
 
+# Игнорируемое, что пересобирается само: окно на нём было бы шумом на каждой
+# уборке worktree. Замер 20.12.2026 на 31 живом worktree: __pycache__ - 98 раз.
+REGENERABLE = {"node_modules", "__pycache__", ".pytest_cache", "venv", ".venv", "dist", "build",
+               ".next", "target", "coverage", ".cache", "cache", ".mypy_cache", ".ruff_cache",
+               ".DS_Store", "Thumbs.db"}
+
+
+def windows_path(path):
+    """Путь Git Bash /c/x -> C:/x на Windows; иначе как есть (ревью 1.49.0)."""
+    if os.name == "nt":
+        match = re.match(r"^/([A-Za-z])(/.*)?$", path.replace("\\", "/"))
+        if match:
+            return match.group(1).upper() + ":" + (match.group(2) or "/")
+    return path
+
+
+def check_worktree_leftovers(tokens, workdir):
+    """
+    Окно на git worktree remove без --force, если в worktree есть игнорируемые
+    данные не из сборки: git удаляет их молча (.agent-ledger, журналы, заметки,
+    файлы учётных данных). Замер 20.12.2026: такие данные были в 18 из 31 worktree.
+    """
+    if not tokens or basename(tokens[0]) != "git":
+        return
+    rest = tokens[1:]
+    base = BASE_DIR or os.getcwd()
+    if workdir:
+        base = windows_path(workdir) if is_absolute(workdir) else os.path.join(base, workdir)
+    idx = 0
+    while idx < len(rest) and rest[idx].startswith("-"):
+        if rest[idx] == "-C" and idx + 1 < len(rest):
+            place = rest[idx + 1]
+            base = windows_path(place) if is_absolute(place) else os.path.join(base, place)
+        idx += 2 if rest[idx] in GIT_GLOBAL_WITH_VALUE else 1
+    if rest[idx:idx + 2] != ["worktree", "remove"]:
+        return
+    args = rest[idx + 2:]
+    if any(a.startswith("-") for a in args):
+        # --force разбирает check_git; другие флаги у remove не меняют дела.
+        if any(a == "--force" or (not a.startswith("--") and "f" in a) for a in args if a.startswith("-")):
+            return
+    paths = [a for a in args if not a.startswith("-")]
+    if not paths or any(char in paths[0] for char in "$`%~"):
+        return
+    raw = windows_path(paths[0])
+    # UNC-путь не трогаем вовсе: обращение к \\host\share отдало бы NTLM-хеш
+    # Windows чужому серверу до окна разрешений (ревью безопасности 1.49.0).
+    if raw.replace("\\", "/").startswith("//") or base.replace("\\", "/").startswith("//"):
+        return
+    target = os.path.normcase(os.path.abspath(os.path.expanduser(
+        raw if is_absolute(raw) else os.path.join(base, raw))))
+    import subprocess  # дорог при старте, а нужен только здесь
+    # git в чужом каталоге выполняет его core.fsmonitor и фильтры - до окна и
+    # даже при отказе. Поэтому смотрим только worktree, зарегистрированные в
+    # репозитории сессии, и командой, которая индекс не обновляет.
+    safe = ["git", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "--no-optional-locks"]
+    def run_git(args, cwd):
+        # Выше cwd git репозиторий не ищет: подложенный родитель не подхватится.
+        env = dict(os.environ, GIT_CEILING_DIRECTORIES=os.path.dirname(os.path.abspath(cwd)))
+        try:
+            return subprocess.run(safe + ["-C", cwd] + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                                  timeout=4, env=env).stdout
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    # Список - только из репозитория сессии: каталог из -C или cd мог быть
+    # подложенным и сам объявить себя зарегистрированным (ревью 1.49.0, раунд 2).
+    session = BASE_DIR or os.getcwd()
+    if session.replace("\\", "/").startswith("//"):
+        return
+    listed = run_git(["worktree", "list", "--porcelain"], session)
+    registered = {os.path.normcase(os.path.abspath(line[len("worktree "):].strip()))
+                  for line in listed.splitlines() if line.startswith("worktree ")}
+    if target not in registered or not os.path.isdir(target):
+        return
+    out = run_git(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"], target)
+    left = []
+    for line in out.splitlines():
+        entry = line.strip().strip('"').rstrip("/")
+        if not entry:
+            continue
+        if entry.rsplit("/", 1)[-1] in REGENERABLE or entry.endswith((".pyc", ".log")):
+            continue
+        left.append(entry)
+    if left:
+        shown = ", ".join(left[:5]) + (", ..." if len(left) > 5 else "")
+        confirm(msg("git.worktree_ignored_left", files=shown))
+
+
 def check_git(tokens):
     if not tokens or basename(tokens[0]) != "git":
         return
@@ -1169,8 +1258,9 @@ def check_git(tokens):
         if deleting and forced:
             confirm(msg("git.branch_force_delete"))
 
-    # worktree remove --force удаляет и незакоммиченные правки внутри worktree;
-    # без --force git откажет сам, если там есть что терять
+    # worktree remove --force удаляет и незакоммиченные правки внутри worktree.
+    # Без --force git откажет на неотслеживаемых и изменённых файлах, но
+    # игнорируемые удалит молча - это проверяет check_worktree_leftovers.
     if subcommand == "worktree" and args[:1] == ["remove"]:
         # У worktree remove других флагов на --f нет: однозначно уже --f
         if any(is_abbrev(a, "--force", 3) or (a.startswith("-") and not a.startswith("--") and "f" in a)
@@ -1654,6 +1744,8 @@ def analyze_bash(command, enabled, agent="", depth=0):
         for name, rule in BASH_RULES.items():
             if name in enabled:
                 rule(tokens)
+        if "git" in enabled:
+            check_worktree_leftovers(tokens, workdir)
         # Правило зоны роли требует agent_type, поэтому вызывается отдельно.
         if "memory" in enabled:
             check_memory_bash(tokens, agent, workdir)

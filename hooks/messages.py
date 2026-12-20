@@ -182,14 +182,16 @@ MESSAGES = {
               "оставляет открытым, что именно строить - clarify-task; баг или "
               "новая логика - test-first; падающий тест или сбой, причина которого неясна - debug-root-cause; задача больше "
               "правки в пару строк на основной ветке - start-branch; работа в ветке готова - "
-              "finish-branch. Вопрос без правок кода скилла не требует. Срочность и «без формальностей» "
+              "finish-branch. Скиллы складываются: новая логика на основной ветке - сначала start-branch "
+              "и ветка, потом test-first, всё до первой правки. Вопрос без правок кода скилла не требует. Срочность и «без формальностей» "
               "процесс не отменяют: красный тест - минута, а не формальность. Пропустить его можно "
               "только по явной просьбе пользователя «без тестов».",
         "en": "agents-best-teams development process - open the skill before the first code edit: a request "
               "that leaves open what exactly to build - clarify-task; a bug "
               "or new logic - test-first; a failing test or a failure whose cause is unclear - debug-root-cause; a task "
               "bigger than a couple-of-lines edit on the default branch - start-branch; work on a branch is done "
-              "- finish-branch. A question with no code edits needs no skill. Urgency and \"no formalities\" "
+              "- finish-branch. The skills add up: new logic on the default branch - start-branch and a branch "
+              "first, then test-first, all before the first edit. A question with no code edits needs no skill. Urgency and \"no formalities\" "
               "do not cancel the process: a red test takes a minute, it is not a formality. Skip it "
               "only when the user explicitly says \"no tests\".",
     },
@@ -432,6 +434,14 @@ MESSAGES = {
               "  1. git branch -d - git deletes the branch only if it is merged\n"
               "  2. Merge or push the branch first, then delete it\n"
               "  3. If the work really is not needed - let the user confirm it",
+    },
+    "git.worktree_ignored_left": {
+        "ru": "CONFIRM [W/Write]: git worktree remove удалит и игнорируемые файлы worktree: {files}. "
+              "git удаляет их молча, без --force, и вернуть их нельзя. Да - удалить, "
+              "Нет - сначала перенести нужное.",
+        "en": "CONFIRM [W/Write]: git worktree remove also deletes the worktree's ignored files: {files}. "
+              "git deletes them silently, without --force, and they cannot be recovered. Yes - delete, "
+              "No - move what is needed first.",
     },
     "git.worktree_force_remove": {
         "ru": "CONFIRM [W/Write]: git worktree remove --force - удаление worktree вместе с "
