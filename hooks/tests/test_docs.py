@@ -88,6 +88,19 @@ class TestFailClosed(unittest.TestCase):
                         with self.subTest(config=name, hook=script):
                             self.assertEqual(hook.get("onFailure"), "block")
 
+    def test_guard_checks_commands_injected_by_skills(self):
+        # Claude Code 2.1.332: строки !`cmd` в скиллах не проходят PreToolUse.
+        # Без этого события rm -rf из стороннего скилла шёл мимо guard.py.
+        import json
+        for name in ("hooks.json", "settings.example.json"):
+            config = json.loads(read(os.path.join(REPO, "hooks", name)))
+            groups = config["hooks"].get("PreSkillShellCommand", [])
+            guards = [h for g in groups if "Bash" in g.get("matcher", "") for h in g["hooks"]
+                      if "guard.py" in " ".join(h.get("args", []) + [h.get("command", "")])]
+            with self.subTest(config=name):
+                self.assertEqual(len(guards), 1)
+                self.assertEqual(guards[0].get("onFailure"), "block")
+
     def test_env_block_does_not_suggest_printing_secrets(self):
         # Всё, что агент прочитал, уходит модели: совет «cat .env» в тексте запрета
         # обходит то, ради чего запрет стоит
@@ -141,12 +154,19 @@ class TestReadOnlyCountInOrchestrator(unittest.TestCase):
 
 class TestSkillSize(unittest.TestCase):
     """
-    После сжатия контекста Claude Code заново вкладывает скилл, обрезая его
-    на 20 000 символах, - хвост пропадает до конца сессии молча. У obra/superpowers
-    так одна задача потеряла лимит в пять раундов и сделала восемнадцать.
+    После сжатия контекста Claude Code заново вкладывает скилл, оставляя первые
+    5 000 токенов (code.claude.com/docs/en/skills), - хвост пропадает до конца
+    сессии молча. У obra/superpowers так одна задача потеряла лимит в пять раундов
+    и сделала восемнадцать.
+
+    Тест считает символы: токенизатора Claude в стандартной библиотеке нет.
+    Замер 20.12.2026: setup-agent-team - 11 102 символа и 4 430 токенов, около
+    2,5 символа на токен кириллицы. 12 000 символов - около 4 800 токенов, с
+    запасом под 5 000. Прежний предел в 20 000 символов был в символах вместо
+    токенов и пропускал скилл почти в 8 000 токенов.
     """
 
-    LIMIT = 20000
+    LIMIT = 12000
 
     def test_every_skill_fits_after_compaction(self):
         skills = os.path.join(REPO, "skills")
@@ -271,7 +291,7 @@ class TestCountsMatchReality(unittest.TestCase):
         # часть хуков молчать. Каждый новый хук это число меняет.
         words = {12: ("twelve", "двенадцать"), 15: ("fifteen", "пятнадцать"), 16: ("sixteen", "шестнадцать"),
                  18: ("eighteen", "восемнадцать"), 19: ("nineteen", "девятнадцать"),
-                 20: ("twenty", "двадцать"), 21: ("twenty-one", "двадцать один")}
+                 20: ("twenty", "двадцать"), 21: ("twenty-one", "двадцать один"), 22: ("twenty-two", "двадцать два")}
         counts = {read(os.path.join(REPO, "hooks", name)).count('"command": "python"')
                   for name in ("hooks.json", "settings.example.json")}
         self.assertEqual(len(counts), 1, "конфигурации расходятся по числу хуков")

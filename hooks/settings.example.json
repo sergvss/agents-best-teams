@@ -94,6 +94,25 @@
         ]
       }
     ],
+    "PreSkillShellCommand": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/guard.py",
+              "--rules",
+              "fs,git,sql,env,memory"
+            ],
+            "timeout": 10,
+            "statusMessage": "Checking a command injected by a skill against the protective hooks",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Agent|Task",

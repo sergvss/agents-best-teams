@@ -511,6 +511,38 @@ class CommitGate(GateTestCase):
                               project=link)
         self.assertIsNotNone(block)
 
+    def test_env_value_flags_do_not_hide_the_directory_change(self):
+        # Ревью 1.48.1, раунд 2: значение -u принималось за команду, и -C после
+        # него терялся. Каталог сессии - чужой репозиторий без шлюза.
+        other = self.make_other_repo()
+        self.write("app.py", "print(2)\n")
+        repo = self.repo.replace("\\", "/")
+        for command in ('env -u FOO -C "{}" git commit -am x'.format(repo),
+                        'env --unset FOO -C "{}" git commit -am x'.format(repo),
+                        'env --unset=FOO --chdir "{}" git commit -am x'.format(repo),
+                        "env -S '-C {} git commit -am x'".format(repo)):
+            with self.subTest(command=command):
+                block = self.run_gate({"tool_name": "Bash", "cwd": other,
+                                       "tool_input": {"command": command}}, project=self.repo)
+                self.assertIsNotNone(block, command)
+
+    def test_command_line_alias_wins_over_the_config_file(self):
+        # Ревью 1.48.0, раунд 4: в файле alias.st=status, а git выполнит
+        # значение из -c - хук читал файл и считал команду чтением.
+        self.git("config", "alias.st", "status")
+        self.write("app.py", "print(2)\n")
+        self.assertEqual(self.decide('git -c alias.st=commit st -am x')[0], "ask")
+        self.assertEqual(self.decide('git st'), (None, None))
+
+    def test_word_before_git_does_not_hide_the_commit(self):
+        # Ревью безопасности 1.48.0, раунд 4: было и в 1.47.0.
+        self.write("app.py", "print(2)\n")
+        for command in ('timeout 60 git commit -am x', 'nice -n 5 git commit -am x',
+                        'exec git commit -am x', 'if true; then git commit -am x; fi',
+                        'env -iC . git commit -am x'):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command)[0], "ask")
+
     def test_same_names_deeper_in_the_tree_are_code(self):
         # Исключение - по точному пути: tools/agents.config уже чужой файл.
         self.write(os.path.join("tools", "agents.config"), "x\n")

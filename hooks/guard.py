@@ -69,10 +69,43 @@ DB_CLIENTS = {
 }
 
 # Обёртки, которые стоят перед настоящей командой и не меняют её сути.
-COMMAND_WRAPPERS = {"sudo", "env", "time", "nohup", "nice", "doas", "command", "xargs"}
+COMMAND_WRAPPERS = {"sudo", "env", "time", "nohup", "nice", "doas", "command", "xargs",
+                    # Ревью безопасности 1.48.0, раунд 4: `timeout 60 rm -rf /` и
+                    # `exec rm -rf /` проходили мимо всех правил.
+                    "timeout", "exec", "stdbuf", "ionice",
+                    # Ревью безопасности 1.48.1: запускают команду без своих позиционных
+                    # аргументов. Обёртки с ними (flock <файл>, chroot <каталог>) - в бэклоге.
+                    "chronic", "setsid", "unbuffer", "caffeinate"}
 
 # Флаги обёрток, забирающие значение отдельным токеном: sudo -u root rm ...
 WRAPPER_FLAGS_WITH_VALUE = {"-u", "--user", "-g", "--group", "-C", "--chdir"}
+
+# Свои флаги со значением у части обёрток. Общий набор им не подходит: -n у
+# nice забирает число, а у sudo это флаг без значения, и `sudo -n rm` проглотил
+# бы rm.
+WRAPPER_OWN_FLAGS = {
+    "nice": {"-n", "--adjustment"},
+    "ionice": {"-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"},
+    "timeout": {"-s", "--signal", "-k", "--kill-after"},
+    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
+    "exec": {"-a"},
+    # env -u NAME: значение - отдельный токен; --unset у общего набора не было,
+    # и `env --unset FOO rm -rf /` прятал rm за FOO (ревью 1.48.1).
+    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
+    # /usr/bin/time -o out rm: у GNU time -o забирает файл (ревью 1.48.1).
+    "time": {"-o", "--output", "-f", "--format"},
+    # Только обязательные значения: у -e, -i, -l, --max-lines значение необязательное
+    # и бывает лишь склеенным - следующий токен они не забирают (ревью 1.48.1, раунд 2).
+    "xargs": {"-n", "--max-args", "-I", "-L", "-P", "--max-procs", "-s", "--max-chars",
+              "-d", "--delimiter", "-E", "-a", "--arg-file", "--process-slot-var"},
+    "sudo": {"-u", "--user", "-g", "--group", "-C", "--close-from", "-p", "--prompt", "-D", "--chdir",
+             "-r", "--role", "-t", "--type", "-T", "--command-timeout", "-R", "--chroot",
+             "-h", "--host", "-U", "--other-user"},
+}
+
+# Ключевые слова оболочки перед командой: `if true; then rm -rf /; fi` делится
+# на сегменты, и сегмент начинается с then - команда пряталась за ним.
+SHELL_KEYWORDS = {"if", "then", "else", "elif", "while", "until", "do", "!", "{", "coproc", "function"}
 
 # Оболочки, запускающие вложенную команду строкой: sh -c "rm -rf /".
 SHELL_WRAPPERS = {"sh", "bash", "zsh", "dash", "ksh", "ash"}
@@ -650,6 +683,97 @@ def split_segments(command):
     return segments
 
 
+def flag_takes_next(token, with_value):
+    """
+    True, если флаг обёртки забирает значение следующим токеном.
+
+    Склеенные короткие флаги разбираются по буквам слева направо, как это делает
+    getopt: первая буква со значением забирает остаток токена, а если остатка нет -
+    следующий токен. `env -iC dir` - C забирает dir; `sudo -uubuntu` - значение уже
+    приклеено, следующий токен - команда. Ревью 1.48.1: проверка только последней
+    буквы съедала команду, и `sudo -uubuntu rm -rf /` проходил мимо правил.
+    """
+    if token.startswith("--"):
+        return "=" not in token and token in with_value
+    for index in range(1, len(token)):
+        if "-" + token[index] in with_value:
+            return index == len(token) - 1
+    return False
+
+
+def env_split_value(token, following):
+    """
+    Строка `env -S` из флага token, иначе None. following - следующий токен.
+
+    Короткие флаги разбираются по буквам, как getopt: в `-iS 'rm -rf /'` строку
+    забирает S, а в `-uS` S - значение -u (ревью безопасности 1.48.1, раунд 3).
+    """
+    if token == "--split-string":
+        return following if following is not None else ""
+    if token.startswith("--split-string="):
+        return token.split("=", 1)[1]
+    if not token.startswith("-") or token.startswith("--"):
+        return None
+    for index in range(1, len(token)):
+        flag = "-" + token[index]
+        if flag == "-S":
+            rest = token[index + 1:]
+            return rest if rest else (following if following is not None else "")
+        if flag in WRAPPER_OWN_FLAGS["env"]:
+            return None
+    return None
+
+
+def env_split_string(wrapper, tokens, i):
+    """
+    Команда из `env -S "<строка>"`: env со своими флагами, слова строки, хвост.
+
+    Строка разбирается вместе с env впереди: env читает свои флаги и внутри неё
+    (`env -S '-i rm -rf /'`, как в shebang `#!/usr/bin/env -S -i python`).
+    """
+    if wrapper != "env":
+        return None
+    following = tokens[i + 1] if i + 1 < len(tokens) else None
+    value = env_split_value(tokens[i], following)
+    if value is None:
+        return None
+    consumed = 2 if following is not None and value == following and \
+        (tokens[i] == "--split-string" or tokens[i].endswith("S")) else 1
+    try:
+        words = shlex.split(value)
+    except ValueError:
+        words = [value]
+    return ["env"] + words + list(tokens[i + consumed:])
+
+
+def env_split_unparsed(tokens):
+    """
+    True, если в env -S строка с обратным слешем.
+
+    У env -S `\\_` разделяет слова, `\\c` обрывает строку - shlex этого не знает,
+    и угадывать разбор нельзя: команду показывают человеку.
+    """
+    if not tokens or basename(tokens[0]) != "env":
+        return False
+    skip = False
+    for index, token in enumerate(tokens[1:], 1):
+        if skip:
+            # Значение флага env (-u X, -C /tmp) - не команда (ревью 1.48.1).
+            skip = False
+            continue
+        following = tokens[index + 1] if index + 1 < len(tokens) else None
+        value = env_split_value(token, following)
+        if value is not None:
+            return "\\" in value
+        if token.startswith("-"):
+            skip = flag_takes_next(token, WRAPPER_OWN_FLAGS["env"])
+            continue
+        if "=" in token:
+            continue
+        return False
+    return False
+
+
 def strip_wrappers(tokens):
     """
     Отбрасывает sudo/env и подобное, чтобы добраться до настоящей команды.
@@ -660,10 +784,21 @@ def strip_wrappers(tokens):
     """
     i = 0
     saw_wrapper = False
+    wrapper = ""
+    duration = False
     while i < len(tokens):
         token = tokens[i]
+        if token in SHELL_KEYWORDS and not saw_wrapper:
+            i += 1
+            # coproc NAME { ...; } и function NAME { ...; }: имя - не команда.
+            if token in ("coproc", "function") and i + 1 < len(tokens) and tokens[i + 1] in ("{", "("):
+                i += 2
+            continue
         if basename(token) in COMMAND_WRAPPERS:
             saw_wrapper = True
+            wrapper = basename(token)
+            # timeout DURATION COMMAND: длительность - позиционный аргумент.
+            duration = wrapper == "timeout"
             i += 1
             continue
         # LC_ALL=C rm -rf / — присваивание перед командой работает и без env,
@@ -671,10 +806,19 @@ def strip_wrappers(tokens):
         if "=" in token and not token.startswith("=") and not token.startswith("-"):
             i += 1
             continue
+        split = env_split_string(wrapper, tokens, i)
+        if split is not None:
+            # env -S "rm -rf /": env сам делит строку на слова и запускает их.
+            return strip_wrappers(split)
         if saw_wrapper and token.startswith("-"):
             i += 1
-            if token in WRAPPER_FLAGS_WITH_VALUE and i < len(tokens):
+            if flag_takes_next(token, WRAPPER_OWN_FLAGS.get(wrapper, WRAPPER_FLAGS_WITH_VALUE)) \
+                    and i < len(tokens):
                 i += 1
+            continue
+        if duration:
+            duration = False
+            i += 1
             continue
         break
     return tokens[i:]
@@ -1494,6 +1638,8 @@ def analyze_bash(command, enabled, agent="", depth=0):
         tokens = expand_assigned(tokens, assigned)
         if remember_assignments(tokens, assigned):
             continue
+        if env_split_unparsed(tokens):
+            confirm(msg("guard.env_split_unparsed"))
         tokens = strip_wrappers(tokens)
         if not tokens:
             continue

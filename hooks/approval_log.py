@@ -140,6 +140,29 @@ def classify(data):
     return None
 
 
+def background_task(data):
+    """Номер фоновой задачи, если Claude Code увёл команду в фон, иначе пусто."""
+    response = data.get("tool_response")
+    if isinstance(response, dict):
+        return str(response.get("backgroundTaskId") or "")
+    return ""
+
+
+def outcome(data):
+    """
+    True - удалось, False - провал, None - исход неизвестен.
+
+    Долгую команду Claude Code уводит в фон: по таймауту, а с 2.1.349 и когда
+    приходит сообщение субагента. PostToolUse тогда приходит с пустым выводом,
+    а провал позже не придёт ни одним событием хука - «удалось» было бы ложью.
+    """
+    if data.get("hook_event_name") == "PostToolUseFailure":
+        return False
+    if background_task(data):
+        return None
+    return True
+
+
 def main():
     raw = sys.stdin.buffer.read().decode("utf-8", errors="replace")
     if not raw.strip():
@@ -172,7 +195,7 @@ def main():
         # журнал видел бы только удавшееся, а для аудита «попытался и не
         # смог» часто важнее, чем «сделал»: заблокированный force-push и
         # упавшая на середине миграция не оставляли бы следа вообще.
-        "ok": data.get("hook_event_name") != "PostToolUseFailure",
+        "ok": outcome(data),
         # Пусто — значит действие выполнено в главном потоке, а не ролью.
         "agent": data.get("agent_type") or "",
         # Режим разрешений: в bypassPermissions окна подтверждения не было, и действие
@@ -181,6 +204,9 @@ def main():
         "tool": data.get("tool_name") or "",
         "session": (data.get("session_id") or "")[:8],
     }
+    background = background_task(data)
+    if background:
+        entry["background"] = background
 
     try:
         os.makedirs(os.path.dirname(log_path), exist_ok=True)

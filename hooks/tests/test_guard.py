@@ -140,8 +140,73 @@ class TestFilesystem(GuardTestCase):
             with self.subTest(command=command):
                 self.assertBlocked(bash(command), "P/Privileged")
 
+    def test_sees_through_runners_and_shell_keywords(self):
+        # Ревью безопасности 1.48.0, раунд 4: слово перед командой прятало её
+        # от всех правил - и от guard.py, и от шлюза ревью.
+        for command in [
+            "timeout 60 rm -rf /",
+            "timeout -s KILL 60 rm -rf /",
+            "timeout --signal=KILL 5m rm -rf /",
+            "nice -n 5 rm -rf /",
+            "nice -5 rm -rf /",
+            "ionice -c 3 rm -rf /",
+            "stdbuf -oL rm -rf /",
+            "exec rm -rf /",
+            "if true; then rm -rf /; fi",
+            "for d in a; do rm -rf /; done",
+            "if rm -rf /; then echo x; fi",
+            "while true; do rm -rf /; done",
+            "! rm -rf /",
+            "env -i rm -rf /",
+        ]:
+            with self.subTest(command=command):
+                self.assertBlocked(bash(command), "P/Privileged")
+
+    def test_glued_flag_value_does_not_swallow_the_command(self):
+        # Ревью 1.48.1: значение, приклеенное к флагу, кончалось на букву флага
+        # со значением - и разбор съедал следующий токен, то есть саму команду.
+        for command in ["sudo -uubuntu rm -rf /", "sudo -gdebug rm -rf /", "sudo -uu rm -rf /",
+                        "timeout -k5s 60 rm -rf /", "timeout -k1s 5 rm -rf /", "timeout -sbus 5 rm -rf /",
+                        "env -iCdir rm -rf /", "env -uCC rm -rf /", "env -uABC rm -rf /",
+                        "exec -aa rm -rf /", "nice -n5 rm -rf /",
+                        # Было и до 1.48.1 (ревью безопасности 1.48.1):
+                        "xargs -n 1 rm -rf /", "/usr/bin/time -o out rm -rf /", "coproc rm -rf /",
+                        "chronic rm -rf /", "setsid rm -rf /", "unbuffer rm -rf /", "caffeinate rm -rf /",
+                        'env -S "rm -rf /"', "env --split-string='rm -rf /'", 'env -u FOO rm -rf /',
+                        "env --unset X rm -rf /",
+                        # Ревью 1.48.1, раунд 2: у xargs -e и --max-lines значение необязательное
+                        # и только склеенное - следующий токен они не забирают.
+                        "xargs -e rm -rf /", "xargs --max-lines rm -rf /",
+                        "xargs --process-slot-var X rm -rf /",
+                        "sudo -p x rm -rf /", "sudo -D /tmp rm -rf /", "sudo -r role rm -rf /",
+                        "sudo -T 5 rm -rf /", "sudo -R /mnt rm -rf /",
+                        "coproc NAME { rm -rf /; }", "function f { rm -rf /; }; f"]:
+            with self.subTest(command=command):
+                self.assertBlocked(bash(command), "P/Privileged")
+
+    def test_env_split_string_in_every_form(self):
+        # Ревью безопасности 1.48.1, раунд 3: склеенный -iS и флаги env внутри
+        # строки прятали команду. Было и в 1.48.0.
+        for command in ["env -iS 'rm -rf /'", "env -iS'rm -rf /'", "env -S '-i rm -rf /'",
+                        "env -S '-C /tmp rm -rf /'", "env -S 'env -S \"rm -rf /\"'"]:
+            with self.subTest(command=command):
+                self.assertBlocked(bash(command), "P/Privileged")
+
+    def test_env_split_string_with_backslash_asks(self):
+        # \_ у env -S разделяет слова, shlex этого не знает - не угадывать, а спросить.
+        for command in ["env -S 'rm\\_-rf\\_/'", "env -S 'cat\\_.env'",
+                        "env -u X -S 'rm\\_-rf\\_/'", "env -C /tmp -S 'rm\\_-rf\\_/'"]:
+            with self.subTest(command=command):
+                self.assertIn(decide(bash(command))[0], ("ask", "deny"))
+        self.assertEqual(decide(bash("env -S 'npm test'"))[0], None)
+
+    def test_sudo_non_interactive_flag_takes_no_value(self):
+        # -n у sudo - флаг без значения: если считать иначе, rm проглотится.
+        self.assertBlocked(bash("sudo -n rm -rf /"), "P/Privileged")
+
     def test_wrappers_do_not_break_safe_commands(self):
-        for command in ["sudo ls -la", "env FOO=bar npm test", "sudo -u postgres psql -c 'SELECT 1'"]:
+        for command in ["sudo ls -la", "env FOO=bar npm test", "sudo -u postgres psql -c 'SELECT 1'",
+                        "timeout 60 npm test", "nice -n 5 pytest -q", "if true; then ls; fi"]:
             with self.subTest(command=command):
                 self.assertAllowed(bash(command))
 

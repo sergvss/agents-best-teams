@@ -48,9 +48,11 @@ class ApprovalLogTestCase(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def log(self, tool, payload, agent="", event="PostToolUse"):
+    def log(self, tool, payload, agent="", event="PostToolUse", response=None):
         data = {"hook_event_name": event, "tool_name": tool,
                 "tool_input": payload, "cwd": self.cwd, "session_id": "abcdef1234"}
+        if response is not None:
+            data["tool_response"] = response
         if agent:
             data["agent_type"] = agent
         proc = run_hook(data, self.cwd)
@@ -195,6 +197,16 @@ class TestFailedActionsAreRecordedToo(ApprovalLogTestCase):
         found = self.log("Bash", {"command": "git push origin main"})
         self.assertEqual(len(found), 1)
         self.assertIs(found[0]["ok"], True)
+
+    def test_command_moved_to_background_is_not_a_success(self):
+        # Claude Code уводит долгую команду в фон (таймаут, а с 2.1.349 и
+        # сообщение субагента): PostToolUse приходит с пустым выводом и
+        # backgroundTaskId, исход ещё неизвестен. Записать «удалось» - ложь.
+        found = self.log("Bash", {"command": "git push --force origin main"},
+                         response={"stdout": "", "stderr": "", "backgroundTaskId": "bx6bam5xf"})
+        self.assertEqual(len(found), 1)
+        self.assertIsNone(found[0]["ok"])
+        self.assertEqual(found[0]["background"], "bx6bam5xf")
 
     def test_failure_is_recorded_and_marked(self):
         found = self.log("Bash", {"command": "git push --force origin main"},

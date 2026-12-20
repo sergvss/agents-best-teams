@@ -153,6 +153,14 @@ MESSAGES = {
     # claude -p вызов становится отказом. На «нет» в окне Claude Code вложение
     # не доставляет: агент получает сообщение платформы остановиться и ждать.
     # Проверено в живой сессии; ветка «если отказал» здесь - для claude -p.
+    "guard.env_split_unparsed": {
+        "ru": "CONFIRM [W/Write]: env -S со строкой, где есть обратный слеш. env делит такую строку "
+              "по своим правилам (\\_ - разделитель слов), и защитный хук не может проверить, какая "
+              "команда запустится.",
+        "en": "CONFIRM [W/Write]: env -S with a backslash in the string. env splits such a string by "
+              "its own rules (\\_ separates words), and the protective hook cannot check which "
+              "command will run.",
+    },
     "guard.confirm_context": {
         "ru": "Защитный хук agents-best-teams не заблокировал этот вызов, а попросил "
               "пользователя подтвердить его в окне Claude Code. Пользователь видел такой "

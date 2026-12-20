@@ -58,7 +58,8 @@ from guard import (
     GIT_GLOBAL_WITH_VALUE, MAX_NESTING, SHELL_WRAPPERS, WRITE_TOOLS, basename, comparable,
     confirm, deny, emit_confirmation, expand_assigned, is_absolute, next_workdir, note_platform_write,
     path_basename, project_root, remember_assignments, split_segments,
-    strip_heredoc_bodies, strip_wrappers, written_paths,
+    strip_heredoc_bodies, strip_wrappers, written_paths, flag_takes_next, WRAPPER_OWN_FLAGS,
+    env_split_value,
 )
 
 REVIEWER = "code-reviewer"
@@ -194,6 +195,35 @@ def resolve(base, path):
     return native(path) if is_absolute(path) else os.path.join(native(base), path)
 
 
+def env_changes_dir(tokens):
+    """
+    True, если env меняет каталог: -C, --chdir, в том числе склеенно (`env -iC dir`).
+
+    Смотрятся только флаги самого env, до команды: `env git commit -C HEAD` -
+    это флаг git, а не env (ревью 1.48.1).
+    """
+    skip = False
+    for token in tokens[1:]:
+        if skip:
+            # Значение флага env (-u NAME) - не команда (ревью 1.48.1, раунд 2).
+            skip = False
+            continue
+        if token == "--chdir" or token.startswith("--chdir="):
+            return True
+        if env_split_value(token, None) is not None:
+            # env -S: внутри строки может быть свой -C - куда уйдёт коммит, не узнать.
+            return True
+        if token.startswith("-"):
+            if not token.startswith("--") and "C" in token[1:]:
+                return True
+            skip = flag_takes_next(token, WRAPPER_OWN_FLAGS["env"])
+            continue
+        if "=" in token and not token.startswith("="):
+            continue
+        return False
+    return False
+
+
 def segments(command, base, depth=0, lost_from=False):
     """
     (токены, каталог, workdir) каждой простой команды — как в guard.analyze_bash.
@@ -210,9 +240,7 @@ def segments(command, base, depth=0, lost_from=False):
         tokens = expand_assigned(tokens, assigned)
         if remember_assignments(tokens, assigned):
             continue
-        if basename(tokens[0]) == "env" and any(
-                t in ("-C", "--chdir") or t.startswith("--chdir=") or (t.startswith("-C") and len(t) > 2)
-                for t in tokens[1:]):
+        if basename(tokens[0]) == "env" and env_changes_dir(tokens):
             # env -C <каталог> меняет каталог, а обёртка снимается ниже (ревью 1.48.0).
             lost = True
         tokens = strip_wrappers(tokens)
@@ -856,6 +884,13 @@ def pre_bash(data):
             # Алиас, заведённый в этой же команде, проверить по конфигурации нельзя.
             alias_defined = True
             staging = "unknown"
+            continue
+        if subcommand not in GIT_BUILTINS and (
+                any(v.startswith("alias.") for v in config_values(tokens)) or
+                GIT_CONFIG_ENV.search(command)):
+            # Алиас из -c или окружения перекрывает файл конфигурации: читать
+            # файл - значит проверить не ту команду (ревью 1.48.0, раунд 4).
+            commits.append((relocated or git_env or lost, repo, "unknown", []))
             continue
         if subcommand not in GIT_BUILTINS:
             alias = git_alias(repo, subcommand)
