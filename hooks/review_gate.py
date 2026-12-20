@@ -80,6 +80,13 @@ GIT_TIMEOUT_S = 8
 # VERSION - номер выпуска, а не код: коммит одной версии давал окно (окно пользователя).
 DOC_PATTERNS = ("*.md", "*.mdx", "*.rst", "*.adoc", "LICENSE", "LICENSE.*", "VERSION")
 
+# Настройки методологии и список игнора git тоже не код: поведение программы они
+# не меняют, а окно на первом коммите проекта было ложным (окно пользователя в trade).
+# Пути точные, от корня репозитория: tools/.gitignore - тоже не код, но тот путь не здесь.
+# agents.config здесь нет намеренно: в нём base_url и api_key_env внешних моделей, и
+# подменённый адрес без ревью увёл бы ключ на чужой сервер (ревью безопасности 1.48.0).
+SETTINGS_PATHS = (".gitignore", ".claude/.abt-lang", ".claude/.review-gate")
+
 # Широта того, что уйдёт в коммит: индекс, плюс изменения отслеживаемых файлов,
 # плюс новые файлы. "unknown" — хук не может сказать, что именно уйдёт.
 SCOPES = ("index", "tracked", "all")
@@ -124,11 +131,19 @@ GIT_READ_ONLY = {
 
 # С --git-dir и --work-tree хук не знает, какой репозиторий коммитится, и
 # считает коммит несверяемым. Ключи со значением - GIT_GLOBAL_WITH_VALUE из guard.py.
-GIT_LOCATION_OPTIONS = {"--git-dir", "--work-tree"}
+GIT_LOCATION_OPTIONS = {"--git-dir", "--work-tree", "--config-env"}
+
+# Ключи конфигурации, которые через -c переносят рабочую копию или репозиторий.
+GIT_LOCATION_KEYS = ("core.worktree", "core.bare", "include.", "includeif.", "core.excludesfile")
 
 # Переменные окружения, которые подменяют репозиторий или индекс: с ними хук
 # проверил бы один репозиторий, а git закоммитил бы другой.
-GIT_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|COMMON_DIR)=")
+GIT_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|COMMON_DIR|"
+                     r"CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+)=")
+
+# Конфигурация из окружения: в ней может быть алиас, которого нет в файлах git.
+GIT_CONFIG_ENV = re.compile(r"\b(?:GIT_CONFIG_(?:PARAMETERS|COUNT|KEY_\d+|GLOBAL|SYSTEM)|"
+                            r"HOME|XDG_CONFIG_HOME)=")
 
 # Встроенные подкоманды git. Остальное может оказаться алиасом, в том числе на
 # commit: `git ci` при alias.ci = commit прошёл бы мимо шлюза.
@@ -179,7 +194,7 @@ def resolve(base, path):
     return native(path) if is_absolute(path) else os.path.join(native(base), path)
 
 
-def segments(command, base, depth=0):
+def segments(command, base, depth=0, lost_from=False):
     """
     (токены, каталог, workdir) каждой простой команды — как в guard.analyze_bash.
 
@@ -190,23 +205,55 @@ def segments(command, base, depth=0):
         return
     assigned = {}
     workdir = None
+    lost = lost_from
     for tokens in split_segments(strip_heredoc_bodies(command)):
         tokens = expand_assigned(tokens, assigned)
         if remember_assignments(tokens, assigned):
             continue
+        if basename(tokens[0]) == "env" and any(
+                t in ("-C", "--chdir") or t.startswith("--chdir=") or (t.startswith("-C") and len(t) > 2)
+                for t in tokens[1:]):
+            # env -C <каталог> меняет каталог, а обёртка снимается ниже (ревью 1.48.0).
+            lost = True
         tokens = strip_wrappers(tokens)
         if not tokens:
             continue
         if basename(tokens[0]) == "cd":
             workdir = next_workdir(workdir, tokens)
+            # cd "$VAR", cd ~, cd -, голый cd: куда ушла команда, хук не знает,
+            # и next_workdir отдаёт None - то есть каталог сессии (ревью 1.48.0).
+            targets = [arg for arg in tokens[1:] if not arg.startswith("-")]
+            if workdir is None and (len(tokens) == 1 or tokens[1:] == ["-"] or targets):
+                lost = True
+            elif workdir is not None and is_absolute(workdir):
+                lost = False
             continue
         if basename(tokens[0]) in SHELL_WRAPPERS:
             for index in range(1, len(tokens) - 1):
                 if tokens[index] in ("-c", "--command"):
-                    for item in segments(tokens[index + 1], resolve(base, workdir), depth + 1):
+                    for item in segments(tokens[index + 1], resolve(base, workdir), depth + 1, lost):
                         yield item
             continue
-        yield tokens, resolve(base, workdir), workdir
+        yield tokens, resolve(base, workdir), workdir, lost
+
+
+def config_values(tokens):
+    """
+    Значения глобальных -c и --config-env git - по позиции, до подкоманды.
+
+    Подкоманду нельзя искать по первому совпадению слова: в
+    `git -C hooks -c alias.hooks=commit hooks` то же слово стоит значением -C
+    (ревью 1.48.0, раунд 3).
+    """
+    rest, values, idx = tokens[1:], [], 0
+    while idx < len(rest) and rest[idx].startswith("-"):
+        option = rest[idx]
+        if option in ("-c", "--config-env") and idx + 1 < len(rest):
+            values.append(rest[idx + 1])
+        elif option.startswith("--config-env="):
+            values.append(option.split("=", 1)[1])
+        idx += 2 if option in GIT_GLOBAL_WITH_VALUE else 1
+    return [value.lower() for value in values]
 
 
 def git_call(tokens, cwd):
@@ -221,15 +268,76 @@ def git_call(tokens, cwd):
         name = option.split("=", 1)[0]
         if name in GIT_LOCATION_OPTIONS:
             relocated = True
-        if option == "-C" and idx + 1 < len(rest):
-            cwd = resolve(cwd, rest[idx + 1])
-        elif option.startswith("-C") and len(option) > 2:
-            # Слитная форма: -C<путь>.
-            cwd = resolve(cwd, option[2:])
+        if option == "-c" and idx + 1 < len(rest) and \
+                rest[idx + 1].lower().startswith(GIT_LOCATION_KEYS):
+            # -c core.worktree=<каталог>: хук сверил бы одну рабочую копию,
+            # а git закоммитил бы другую (ревью безопасности 1.48.0).
+            relocated = True
+        place = rest[idx + 1] if option == "-C" and idx + 1 < len(rest) else \
+            option[2:] if option.startswith("-C") and len(option) > 2 else None
+        if place is not None:
+            # Путь с переменной хук не раскрывает: `-C "$PWD"` склеивался с cwd
+            # и считался «не репозиторием» - коммит проходил без проверки.
+            if any(char in place for char in "$`%~"):
+                relocated = True
+            cwd = resolve(cwd, place)
         idx += 2 if option in GIT_GLOBAL_WITH_VALUE else 1
     if idx >= len(rest):
         return None
     return rest[idx], rest[idx + 1:], cwd, relocated
+
+
+def inside(path, root):
+    """True, если каталог path - это root или лежит внутри него (по тексту пути)."""
+    here, top = comparable(native(path)), comparable(native(root))
+    return here == top or here.startswith(top.rstrip("/") + "/")
+
+
+def common_dir(path):
+    """Общий каталог git (.git основного репозитория) для path или None."""
+    out = git(path, "rev-parse", "--git-common-dir")
+    if not out:
+        return None
+    found = out.strip()
+    if not os.path.isabs(found):
+        found = os.path.join(native(path), found)
+    # realpath: проект, открытый через junction или subst, иначе не узнавался.
+    return comparable(os.path.realpath(found))
+
+
+def repo_gated(path):
+    """Шлюз включён в репозитории path: переключатель и роль ревьюера в его корне."""
+    top = git(path, "rev-parse", "--show-toplevel")
+    if not top:
+        return False
+    top = native(top.strip())
+    return os.path.exists(os.path.join(top, SWITCH)) and team_has_reviewer(top)
+
+
+def commit_gated(repo, root, root_common, project_gated, strict):
+    """
+    Включён ли шлюз для коммита в repo.
+
+    Решает репозиторий, куда уходит коммит, а не каталог сессии. Коммит во
+    временном или соседнем репозитории открывал окно шлюза этого проекта, а
+    `git -C <проект> commit` из сессии вне проекта проходил молча.
+    - Каталог внутри проекта (и подмодуль тоже) - по правилу проекта, если
+      корень проекта сам репозиторий.
+    - Тот же репозиторий, в том числе worktree, узнаётся по общему каталогу git.
+    - Каталог, который git сейчас не видит, - по правилу проекта.
+    - strict: репозиторий задан --git-dir, GIT_DIR, -c core.worktree, путём с
+      переменной, cd в неизвестное место, или широта коммита неизвестна
+      (pushd, env -C). Куда уйдёт коммит, по тексту не узнать, поэтому окно
+      откроет и шлюз проекта, и шлюз каталога (ревью 1.48.0).
+    """
+    if strict:
+        return project_gated or repo_gated(repo)
+    if root_common is not None and inside(repo, root):
+        return project_gated
+    here = common_dir(repo)
+    if here is None or here == root_common:
+        return project_gated
+    return repo_gated(repo)
 
 
 def writes_inside_repo(targets, cwd, tops):
@@ -366,6 +474,11 @@ def add_scope(args):
     даже на коммите одного CHANGELOG.
     """
     args = strip_redirects(args)
+    # С -f git берёт и игнорируемые файлы, а отпечаток их не видит: правило в
+    # .gitignore прятало бы код от ревью - и в `add -f .`, и в `add -f src`
+    # (ревью безопасности 1.48.0). На всех стенограммах такой коммит - один.
+    if any(a in ("-f", "--force") for a in args):
+        return "unknown", []
     if any(a in ("-A", "--all", ".", ":/", "--no-ignore-removal") for a in args):
         return "all", []
     if any(a in ("-u", "--update") for a in args):
@@ -604,6 +717,8 @@ def read_approvals(top):
 
 
 def is_doc(path):
+    if path in SETTINGS_PATHS:
+        return True
     name = path.rsplit("/", 1)[-1]
     return any(fnmatch.fnmatch(name, pattern) for pattern in DOC_PATTERNS)
 
@@ -667,7 +782,7 @@ def check_commit(repo, scope, specs=()):
             return
     shown = ", ".join(code[:3]) + (", ..." if len(code) > 3 else "")
     confirm(msg("review.gate_missing", count=len(code), files=shown),
-            msg("review.gate_missing_details"))
+            msg("review.gate_missing_details", count=len(code), files=shown))
 
 
 def pre_bash(data):
@@ -679,13 +794,21 @@ def pre_bash(data):
     # git config для алиасов. Защита маркера и файла одобрений действует всегда.
     root = project_root(data)
     gated = os.path.exists(os.path.join(root, SWITCH)) and team_has_reviewer(root)
+    known = {}
+
+    def root_repo():
+        """Общий каталог git корня сессии; None, если корень - не репозиторий."""
+        if "root" not in known:
+            known["root"] = common_dir(root)
+        return known["root"]
     git_env = GIT_ENV.search(command) is not None
-    alias_defined = False
+    # Алиас из окружения хук в конфигурации не найдёт - как заведённый в команде.
+    alias_defined = GIT_CONFIG_ENV.search(command) is not None
     staging = "index"
     specs = []
     commits = []
     tops = {}
-    for tokens, cwd, workdir in segments(command, base):
+    for tokens, cwd, workdir, lost in segments(command, base):
         if is_marker(tokens) and agent != REVIEWER:
             deny(msg("review.approve_not_reviewer", who=agent or msg("review.who_main")))
         writes = written_paths(tokens)
@@ -713,7 +836,21 @@ def pre_bash(data):
                 staging = "unknown"
             continue
         subcommand, args, repo, relocated = call
-        if not gated:
+        if not gated and inside(repo, root) and root_repo() is not None:
+            continue
+        if relocated and subcommand != "commit":
+            # git -c core.excludesFile= add -A и подобное: индекс собран не так,
+            # как хук его посчитает (ревью безопасности 1.48.0).
+            staging = "unknown"
+        if any(value.startswith("alias.") for value in config_values(tokens)):
+            # git -c alias.ci=commit ci: алиаса нет в файлах конфигурации.
+            alias_defined = True
+        if subcommand == "config" and any(a.lower().startswith(GIT_LOCATION_KEYS) for a in args) and \
+                not any(a in ("--get", "--get-all", "--get-regexp", "-l", "--list") for a in args):
+            # Постоянный перенос рабочей копии: следующий коммит возьмёт файлы
+            # из другого каталога, а хук сверит этот (ревью безопасности 1.48.0).
+            confirm(msg("review.config_relocation", setting=next(
+                a for a in args if a.lower().startswith(GIT_LOCATION_KEYS))))
             continue
         if subcommand == "config" and any(a.startswith("alias.") for a in args):
             # Алиас, заведённый в этой же команде, проверить по конфигурации нельзя.
@@ -724,18 +861,18 @@ def pre_bash(data):
             alias = git_alias(repo, subcommand)
             if alias is None:
                 if alias_defined:
-                    commits.append((repo, "unknown", []))
+                    commits.append((relocated or git_env or lost, repo, "unknown", []))
                 else:
                     staging = "unknown"
                 continue
             if alias.startswith("!"):
                 # Алиас-команда оболочки: что она сделает, по тексту не видно.
-                commits.append((repo, "unknown", []))
+                commits.append((relocated or git_env or lost, repo, "unknown", []))
                 continue
             try:
                 expanded = shlex.split(alias)
             except ValueError:
-                commits.append((repo, "unknown", []))
+                commits.append((relocated or git_env or lost, repo, "unknown", []))
                 continue
             if not expanded:
                 continue
@@ -749,20 +886,22 @@ def pre_bash(data):
         elif subcommand == "commit":
             scope, paths = ("unknown", []) if relocated or git_env else commit_scope(args)
             if staging == "unknown" or scope == "unknown":
-                commits.append((repo, "unknown", []))
+                commits.append((relocated or git_env or lost, repo, "unknown", []))
             elif scope == "only":
                 # Коммит путей: только их содержимое, индекс и git add до него не важны.
-                commits.append((repo, "only", [(cwd, paths)]))
+                commits.append((relocated or git_env or lost, repo, "only", [(cwd, paths)]))
             else:
-                commits.append((repo, widest(staging, scope), specs + [(cwd, paths)]))
+                commits.append((relocated or git_env or lost, repo, widest(staging, scope), specs + [(cwd, paths)]))
         elif subcommand == "commit-tree":
             # Низкоуровневое создание коммита: сверять отпечаток не с чем.
-            commits.append((repo, "unknown", []))
+            commits.append((relocated or git_env or lost, repo, "unknown", []))
         elif subcommand not in GIT_READ_ONLY or writes:
             staging = "unknown"
 
     if commits:
-        for repo, scope, commit_specs in commits:
+        for strict, repo, scope, commit_specs in commits:
+            if not commit_gated(repo, root, root_repo(), gated, strict or scope == "unknown"):
+                continue
             try:
                 check_commit(repo, scope, commit_specs)
             except Exception as error:  # noqa: BLE001 - сбой хука не должен пропускать молча
@@ -796,7 +935,7 @@ def record(data):
         return
     command = (data.get("tool_input") or {}).get("command") or ""
     base = data.get("cwd") or os.getcwd()
-    found = next(((tokens, cwd) for tokens, cwd, _ in segments(command, base) if is_marker(tokens)), None)
+    found = next(((tokens, cwd) for tokens, cwd, _, _ in segments(command, base) if is_marker(tokens)), None)
     if found is None:
         return
     tokens, repo = found

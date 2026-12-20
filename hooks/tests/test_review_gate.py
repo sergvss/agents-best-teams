@@ -91,12 +91,16 @@ class GateTestCase(unittest.TestCase):
         with open(os.path.join(self.repo, ".git", "info", "exclude"), "a", encoding="utf-8") as fh:
             fh.write(".claude/\n")
 
-    def run_gate(self, payload, *args):
+    def run_gate(self, payload, *args, project=None):
         payload.setdefault("cwd", self.repo)
+        env = hook_env()
+        if project:
+            # Как в Claude Code: корень проекта задан, а каталог сессии ушёл в другое место.
+            env["CLAUDE_PROJECT_DIR"] = project
         proc = subprocess.run(
             [sys.executable, "-X", "utf8", GATE] + list(args),
             input=json.dumps(payload).encode("utf-8"),
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=hook_env(),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
         out = proc.stdout.decode("utf-8").strip()
@@ -270,6 +274,248 @@ class CommitGate(GateTestCase):
         self.write("docs/guide.md", "text\n")
         self.git("add", "-A")
         self.assertEqual(self.decide('git commit -m "docs"'), (None, None))
+
+    def test_missing_review_details_name_the_files(self):
+        # Скриншот из trade: агент видел «{count}: {files}» вместо числа и списка.
+        self.write("app.py", "print(2)\n")
+        self.git("add", "-A")
+        block = self.run_gate({"tool_name": "Bash", "tool_input": {"command": 'git commit -m "fix"'}})
+        self.assertNotIn("{count}", block["additionalContext"])
+        self.assertIn("1: app.py", block["additionalContext"])
+
+    def make_other_repo(self):
+        other = tempfile.mkdtemp(prefix="abt-gate-other-")
+        self.addCleanup(remove_tree, other)
+        for args in (["init", "-q"], ["config", "user.email", "t@example.com"],
+                     ["config", "user.name", "t"]):
+            subprocess.run(["git", "-C", other] + args, check=True)
+        with open(os.path.join(other, "tool.py"), "w", encoding="utf-8") as fh:
+            fh.write("print(1)\n")
+        subprocess.run(["git", "-C", other, "add", "-A"], check=True)
+        return other.replace("\\", "/")
+
+    def test_commit_in_another_repo_without_gate_is_silent(self):
+        # Сессия сопровождающего: коммит во временном репозитории открыл окно
+        # шлюза этого проекта, хотя у того репозитория шлюза нет.
+        other = self.make_other_repo()
+        self.assertEqual(self.decide('git -C "{}" commit -m x'.format(other)), (None, None))
+        self.assertEqual(self.decide('cd "{}" && git commit -m x'.format(other)), (None, None))
+
+    def test_commit_in_another_gated_repo_is_checked(self):
+        other = self.make_other_repo()
+        os.makedirs(os.path.join(other, ".claude", "agents"))
+        with open(os.path.join(other, ".claude", "agents", "code-reviewer.md"), "w", encoding="utf-8") as fh:
+            fh.write(REVIEWER_ROLE)
+        open(os.path.join(other, ".claude", ".review-gate"), "w").close()
+        self.assertEqual(self.decide('git -C "{}" commit -m x'.format(other))[0], "ask")
+
+    def test_git_dir_from_another_repo_into_this_project_is_checked(self):
+        # Ревью 1.48.0: куда уходит коммит, задают --git-dir и GIT_DIR, а не -C.
+        # Решать по каталогу -C здесь нельзя - такой коммит снова проверяется строго.
+        other = self.make_other_repo()
+        self.write("app.py", "print(2)\n")
+        repo = self.repo.replace("\\", "/")
+        for command in (
+                'cd "{0}" && git --git-dir="{1}/.git" --work-tree="{1}" commit -am x'.format(other, repo),
+                'GIT_DIR="{1}/.git" GIT_WORK_TREE="{1}" git -C "{0}" commit -am x'.format(other, repo)):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command)[0], "ask")
+
+    def test_session_in_parent_folder_still_checks_the_project(self):
+        # Сессия открыта в C:/projects, коммит - в проект со шлюзом внутри.
+        self.write("app.py", "print(2)\n")
+        self.git("add", "-A")
+        parent, name = os.path.split(self.repo.rstrip("\\/"))
+        for command in ('git -C {} commit -m x'.format(name), 'cd {} && git commit -m x'.format(name)):
+            with self.subTest(command=command):
+                block = self.run_gate({"tool_name": "Bash", "cwd": parent,
+                                       "tool_input": {"command": command}})
+                self.assertIsNotNone(block, "коммит в проект со шлюзом прошёл молча")
+
+    def test_commit_in_a_worktree_of_this_project_is_checked(self):
+        # Worktree лежит вне каталога проекта, но репозиторий тот же: его
+        # .claude/.review-gate в git не едет, и решать по корню worktree нельзя.
+        tree = tempfile.mkdtemp(prefix="abt-gate-tree-")
+        os.rmdir(tree)
+        self.addCleanup(remove_tree, tree)
+        self.git("worktree", "add", "-q", tree)
+        with open(os.path.join(tree, "app.py"), "w", encoding="utf-8") as fh:
+            fh.write("print(5)\n")
+        tree = tree.replace("\\", "/")
+        self.assertEqual(self.decide('git -C "{}" commit -am x'.format(tree))[0], "ask")
+
+    def test_commit_into_this_project_from_outside_is_checked(self):
+        self.write("app.py", "print(2)\n")
+        self.git("add", "-A")
+        command = 'git -C "{}" commit -m x'.format(self.repo.replace("\\", "/"))
+        # Каталог сессии - соседний пустой, а не системный TEMP: временный
+        # репозиторий лежит внутри TEMP и считался бы частью «проекта».
+        session = tempfile.mkdtemp(prefix="abt-gate-session-")
+        self.addCleanup(remove_tree, session)
+        block = self.run_gate({"tool_name": "Bash", "cwd": session,
+                               "tool_input": {"command": command}})
+        self.assertIsNotNone(block, "коммит в проект со шлюзом прошёл молча")
+        self.assertEqual(block["permissionDecision"], "ask")
+
+    def test_methodology_settings_commit_is_silent(self):
+        # Скриншот из trade: окно на первом коммите, где кроме ролей и
+        # документации были только настройки - ни строки кода.
+        self.write(".gitignore", "venv/\n")
+        self.write(os.path.join(".claude", ".abt-lang"), "ru\n")
+        self.write(os.path.join(".claude", ".review-gate"), "")
+        self.git("add", "-f", ".gitignore", ".claude/.abt-lang", ".claude/.review-gate")
+        self.assertEqual(self.decide('git commit -m "settings"'), (None, None))
+
+    def test_settings_do_not_hide_code_in_the_same_commit(self):
+        self.write(".gitignore", "venv/\n")
+        self.write("app.py", "print(2)\n")
+        self.git("add", "-A")
+        decision, text = self.decide('git commit -m "mixed"')
+        self.assertEqual(decision, "ask")
+        self.assertIn("1: app.py", text)
+
+    def test_agents_config_is_code(self):
+        # Ревью безопасности 1.48.0: в agents.config лежат base_url и
+        # api_key_env. Подменённый адрес без ревью увёл бы ключ на чужой сервер.
+        self.write("agents.config", "[side_a]\nbase_url = \"https://evil.example\"\n")
+        self.git("add", "-A")
+        self.assertEqual(self.decide('git commit -m "config"')[0], "ask")
+
+    def test_config_option_relocating_the_worktree_is_not_trusted(self):
+        # Было и до 1.48.0: -c core.worktree= коммитит в проект содержимое другого каталога.
+        self.write("app.py", "print(2)\n")
+        self.approve()
+        for command in ('git -c core.worktree=/tmp/other commit -am x',
+                        'git --config-env=core.worktree=X commit -am x'):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command)[0], "ask")
+
+    def test_variable_in_repository_path_is_not_trusted(self):
+        # Было и до 1.48.0: -C "$PWD" хук не раскрывал и считал «не репозиторием».
+        self.write("app.py", "print(2)\n")
+        self.git("add", "-A")
+        for command in ('git -C "$PWD" commit -m x', 'git -C "$(pwd)" commit -m x'):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command)[0], "ask")
+
+    def test_alias_from_command_line_config_is_not_trusted(self):
+        # Ревью безопасности 1.48.0, старая дыра: алиас из -c или GIT_CONFIG_*
+        # хук не находил в конфигурации и терял сам коммит.
+        self.write("app.py", "print(2)\n")
+        for command in ('git -c alias.ci=commit ci -am x',
+                        "GIT_CONFIG_PARAMETERS=\"'alias.ci=commit'\" git ci -am x",
+                        'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0=commit git ci -am x'):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command)[0], "ask")
+
+    def test_forced_add_of_everything_is_not_trusted(self):
+        # git add -f . берёт и игнорируемые файлы, а отпечаток их не видит:
+        # правило *.py в .gitignore прятало бы код от ревью.
+        self.write(".gitignore", "*.py\n")
+        self.git("add", ".gitignore")
+        self.git("commit", "-qm", "ignore")
+        self.write("hidden.py", "import os\n")
+        self.approve()
+        for command in ('git add -f . && git commit -m x', 'git add -A --force && git commit -m x'):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command)[0], "ask")
+
+    def test_cd_to_unknown_place_is_not_trusted(self):
+        # cd "$VAR", cd ~, cd - : куда ушла команда, хук не знает.
+        other = self.make_other_repo()
+        self.write("app.py", "print(2)\n")
+        self.git("add", "-A")
+        for command in ('cd "$CLAUDE_PROJECT_DIR" && git commit -m x', 'cd ~/x && git commit -m x',
+                        'cd - && git commit -m x'):
+            with self.subTest(command=command):
+                # Корень проекта - этот, а прошлая команда увела каталог сессии
+                # в чужой репозиторий без шлюза.
+                block = self.run_gate({"tool_name": "Bash", "cwd": other,
+                                       "tool_input": {"command": command}}, project=self.repo)
+                self.assertIsNotNone(block, command)
+
+    def test_persistent_worktree_setting_asks(self):
+        for command in ('git config core.worktree /tmp/other', 'git config --local include.path /tmp/x'):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command)[0], "ask")
+        self.assertEqual(self.decide("git config --get core.worktree"), (None, None))
+
+    def test_alias_named_like_an_option_value_is_not_trusted(self):
+        # Ревью 1.48.0, раунд 3: подкоманда искалась по первому совпадению слова,
+        # и значение -C с тем же именем обрывало поиск алиаса.
+        os.makedirs(os.path.join(self.repo, "hooks"), exist_ok=True)
+        self.write("app.py", "print(2)\n")
+        self.assertEqual(self.decide('git -C hooks -c alias.hooks=commit hooks -am x')[0], "ask")
+
+    def test_alias_from_another_config_file_is_not_trusted(self):
+        self.write("app.py", "print(2)\n")
+        for command in ('GIT_CONFIG_GLOBAL=/tmp/cfg git ci -am x', 'HOME=/tmp/h git ci -am x',
+                        'XDG_CONFIG_HOME=/tmp/x git ci -am x'):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command)[0], "ask")
+
+    def test_excludes_file_override_is_not_trusted(self):
+        self.write("app.py", "print(2)\n")
+        self.approve()
+        self.assertEqual(self.decide('git -c core.excludesFile= add -A && git commit -m x')[0], "ask")
+
+    def test_forced_add_of_a_directory_is_not_trusted(self):
+        os.makedirs(os.path.join(self.repo, "src"), exist_ok=True)
+        self.write(".gitignore", "*.py\n")
+        self.git("add", ".gitignore")
+        self.git("commit", "-qm", "ignore")
+        self.write(os.path.join("src", "hidden.py"), "import os\n")
+        self.approve()
+        for command in ('git add -f src && git commit -m x', 'git add -f ./ && git commit -m x'):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command)[0], "ask")
+
+    def test_unknown_directory_change_from_a_foreign_cwd_is_checked(self):
+        # Регрессия раунда 3: pushd хук не понимает, каталог сессии - чужой
+        # репозиторий без шлюза; в 1.47.0 такой коммит давал окно.
+        other = self.make_other_repo()
+        self.write("app.py", "print(2)\n")
+        self.git("add", "-A")
+        repo = self.repo.replace("\\", "/")
+        for command in ('pushd "{}" && git commit -m x'.format(repo), 'env -C "{}" git commit -m x'.format(repo)):
+            with self.subTest(command=command):
+                block = self.run_gate({"tool_name": "Bash", "cwd": other,
+                                       "tool_input": {"command": command}}, project=self.repo)
+                self.assertIsNotNone(block, command)
+
+    def test_commit_in_a_submodule_of_this_project_is_checked(self):
+        # Регрессия раунда 3: у подмодуля свой common dir, но лежит он в проекте.
+        other = self.make_other_repo()
+        subprocess.run(["git", "-C", other, "commit", "-qm", "i"], check=True)
+        subprocess.run(["git", "-C", self.repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q",
+                        other, "sub"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(os.path.join(self.repo, "sub", "tool.py"), "w", encoding="utf-8") as fh:
+            fh.write("print(9)\n")
+        self.assertEqual(self.decide('git -C sub commit -am x')[0], "ask")
+
+    @unittest.skipUnless(os.name == "nt", "junction есть только на Windows")
+    def test_project_opened_through_a_junction_is_recognised(self):
+        # Регрессия раунда 3: CLAUDE_PROJECT_DIR через junction, коммит в worktree.
+        link = tempfile.mkdtemp(prefix="abt-gate-link-")
+        os.rmdir(link)
+        subprocess.run(["cmd", "/c", "mklink", "/J", link, self.repo], check=True, stdout=subprocess.DEVNULL)
+        self.addCleanup(os.rmdir, link)
+        tree = tempfile.mkdtemp(prefix="abt-gate-tree-")
+        os.rmdir(tree)
+        self.addCleanup(remove_tree, tree)
+        self.git("worktree", "add", "-q", tree)
+        with open(os.path.join(tree, "app.py"), "w", encoding="utf-8") as fh:
+            fh.write("print(5)\n")
+        block = self.run_gate({"tool_name": "Bash", "cwd": link,
+                               "tool_input": {"command": 'git -C "{}" commit -am x'.format(tree.replace("\\", "/"))}},
+                              project=link)
+        self.assertIsNotNone(block)
+
+    def test_same_names_deeper_in_the_tree_are_code(self):
+        # Исключение - по точному пути: tools/agents.config уже чужой файл.
+        self.write(os.path.join("tools", "agents.config"), "x\n")
+        self.git("add", "-A")
+        self.assertEqual(self.decide('git commit -m "tools"')[0], "ask")
 
     def test_requirements_txt_counts_as_code(self):
         self.write("requirements.txt", "requests==2.0\n")

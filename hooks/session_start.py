@@ -35,13 +35,17 @@ from guard import PROJECT_CONFIG, read_project_config
 OPT_OUT = os.path.join(".claude", ".no-team-setup-prompt")
 
 # Имена ролей методологии. Наличие любой из них означает, что команда уже есть.
+# Список сверяется с templates/ тестом: при установке копированием шаблонов рядом нет.
 ROLE_NAMES = {
     "pm-orchestrator", "code-reviewer", "dev-backend", "dev-frontend",
     "dev-database", "qa-tester", "browser-tester", "devops",
     "docs-writer", "i18n-keeper", "local-sysops",
     "security-reviewer", "investigator", "design-reviewer", "scope-challenger",
     "finops-engineer", "unit-economics-analyst", "investment-analyst",
-    "vendor-auditor",
+    "vendor-auditor", "external-llm-reviewer",
+    # Роли вне кода: проект с одними текстами тоже собрал команду.
+    "copywriter", "seo-copywriter", "kb-writer", "ads-manager", "web-analyst",
+    "product-analyst", "legal-reviewer", "brand-keeper",
 }
 
 def duplicate_installation(cwd):

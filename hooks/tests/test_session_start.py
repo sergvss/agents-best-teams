@@ -102,6 +102,33 @@ class TestSilence(SessionStartTestCase):
                 self.add_role(role)
                 self.assertIsNone(run_hook(self.cwd))
 
+    def test_team_of_non_code_roles_counts_as_present(self):
+        # Сайт с одними текстами ставит copywriter и legal-reviewer. Раньше хук
+        # их не знал и в каждой сессии предлагал собрать команду заново.
+        self.add_role("copywriter")
+        self.add_role("legal-reviewer")
+        self.assertIsNone(run_hook(self.cwd))
+
+    def test_every_template_role_is_known(self):
+        # Список имён живёт в хуке: при установке копированием templates/ рядом
+        # с хуком нет. Новый шаблон без строки здесь - та же ошибка заново.
+        import re
+        templates = os.path.join(os.path.dirname(HOOK), os.pardir, "templates")
+        names = set()
+        for name in os.listdir(templates):
+            if name.endswith(".md"):
+                with open(os.path.join(templates, name), encoding="utf-8") as fh:
+                    match = re.search(r"^name:\s*([\w-]+)\s*$", fh.read(2048), re.M)
+                if match:
+                    names.add(match.group(1))
+        sys.path.insert(0, os.path.dirname(HOOK))
+        try:
+            import session_start
+        finally:
+            sys.path.pop(0)
+        self.assertEqual(sorted(names - session_start.ROLE_NAMES), [])
+        self.assertEqual(sorted(session_start.ROLE_NAMES - names), [])
+
     def test_role_recognised_by_frontmatter_not_filename(self):
         # Файл могли переименовать при адаптации; зовут роль по полю name.
         self.add_role("devops", filename="release-manager.md")

@@ -115,6 +115,7 @@ Not everything starts working the moment you install. The precise picture:
 | **Team setup prompt** | next start | It is a `SessionStart` hook: the event already fired if you installed mid-session. `/clear` is enough — no need to restart entirely — but `/reload-plugins` will not do it |
 | **Team roles** | manual only | `setup-agent-team`, see below |
 | **`verify.py` Stop hook** | one line of config | Wired by the plugin but silent until you name your test command in your user file `~/.claude/agents-best-teams/verify.json`: `{"C:/projects/my-app": "npm test"}`. Outside the repository on purpose, so a cloned repo cannot plant a command. Wiring — [hooks/README.md](hooks/README.md) |
+| **Orca panel** | manual only | In [Orca](https://github.com/stablyai/orca) the status bar shows how many of the nine project setup items are done, and the side panel lists what is missing with buttons that set it up or hand it to an agent. Installed separately, as an Orca plugin — [docs/install.md](docs/install.md#orca) |
 | **Triangulation** | manual only | Needs `agents.config` and external model keys — [docs/models.md](docs/models.md). In [Orca](https://github.com/stablyai/orca) a Codex worker gives the second-vendor opinion on the Codex subscription, no key — the plugin says so at session start, details in [principle 05](principles/05-triangulated-review.md#side-через-воркер-другого-агента--orca) |
 
 **Activation comes first.** After installing, Claude Code prints either `Plugin is now active.` or `Run /reload-plugins to activate.` In the second case nothing works until you run that command.
@@ -246,7 +247,10 @@ hooks/         Working protective hooks — the Claude Code layer
                session_start.py — start-of-session prompts
                denial_guidance.py — what to do after a denial
                messages.py — every message, in English and Russian
+               team_health.py — nine project setup checks for the Orca panel
                configuration and tests
+
+orca/          Orca plugin: status bar item and project setup panel
 
 skills/        The development process, checklists as invocable skills,
                team assembly for a project

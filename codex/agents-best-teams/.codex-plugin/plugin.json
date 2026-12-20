@@ -1,6 +1,6 @@
 {
   "name": "agents-best-teams",
-  "version": "1.47.0",
+  "version": "1.48.0",
   "description": "Development process for coding agents: clarify the task, plan, work in a branch, test first, debug from the root cause, finish the branch. Process layer only: no protective hooks and no roles. Skills are in Russian.",
   "author": {
     "name": "sergvss",

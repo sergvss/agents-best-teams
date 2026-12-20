@@ -1,0 +1,43 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "agents-best-teams",
+  "name": "Best Teams",
+  "version": "0.1.0",
+  "description": "Shows in the status bar how much of the agents-best-teams methodology is set up in the focused project, and the nine checks in a side panel on click. Runs hooks/team_health.py of the agents-best-teams plugin with Python. Panel buttons change one setting each (.claude/.review-gate, .claude/.abt-lang, git config abt.branches) or start a Claude chat in the project with a ready task.",
+  "author": { "name": "sergvss", "url": "https://github.com/sergvss" },
+  "repository": "https://github.com/sergvss/agents-best-teams",
+  "license": "MIT",
+  "engines": { "orca": ">=1.4.248" },
+  "pluginApi": 1,
+  "main": "main.mjs",
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "settings:own" },
+    { "kind": "storage:own" }
+  ],
+  "contributes": {
+    "commands": [
+      { "id": "refresh", "title": "Best Teams: Check the project and show the details" }
+    ],
+    "panels": [
+      { "id": "health", "title": "Best Teams", "icon": "check", "entry": "panel.tsx", "ui": "components" }
+    ],
+    "events": [{ "on": "workspace.changed" }],
+    "settings": [
+      {
+        "key": "language",
+        "title": "Language",
+        "description": "Language of the status bar and the panel. As in Orca: Orca's interface language, learned when the panel first opens. As in the project: the project's own choice for hook messages (.claude/.abt-lang). Changing it here does not change the project.",
+        "type": "string",
+        "enum": ["orca", "project", "ru", "en"],
+        "enumLabels": ["As in Orca", "As in the project", "Русский", "English"],
+        "default": "orca"
+      }
+    ],
+    "statusBarItems": [
+      { "id": "health", "text": "Best Teams", "icon": "check", "tooltip": "agents-best-teams", "command": "refresh" }
+    ]
+  }
+}

@@ -27,6 +27,20 @@ jobs:
       - name: Прогон тестов
         run: python -X utf8 -m unittest discover -s hooks/tests -v
 
+  orca:
+    name: Плагин Orca
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Шаблон в --test node раскрывает сам с версии 21
+          node-version: "22"
+
+      - name: Тесты строки состояния
+        run: node --test "orca/*.test.mjs"
+
   manifests:
     name: Манифесты плагина
     runs-on: ubuntu-latest

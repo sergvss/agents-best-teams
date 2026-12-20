@@ -17,6 +17,7 @@ import os
 import posixpath
 import re
 import shutil
+import string
 import subprocess
 import sys
 import tempfile
@@ -1237,6 +1238,22 @@ class TestMessageCatalogue(unittest.TestCase):
         for key in sorted(used):
             with self.subTest(key=key):
                 self.assertIn(key, self.messages.MESSAGES)
+
+    def test_call_without_fields_uses_a_text_without_fields(self):
+        # msg("key") без значений отдаёт шаблон как есть: окно шлюза ревью
+        # показало «{count}: {files}» вместо числа и списка файлов.
+        hooks_dir = os.path.normpath(os.path.dirname(GUARD))
+        bare = set()
+        for name in os.listdir(hooks_dir):
+            if name.endswith(".py") and name != "messages.py":
+                with open(os.path.join(hooks_dir, name), encoding="utf-8") as fh:
+                    bare |= set(re.findall(r"msg\(\s*[\"']([\w.]+)[\"']\s*\)", fh.read()))
+        self.assertTrue(bare, "в хуках не найдено ни одного вызова msg() без значений")
+        for key in sorted(bare):
+            for lang, text in self.messages.MESSAGES[key].items():
+                with self.subTest(key=key, lang=lang):
+                    fields = [f for _, f, _, _ in string.Formatter().parse(text) if f is not None]
+                    self.assertEqual(fields, [])
 
     def test_language_switches_the_block_text(self):
         env = dict(os.environ, ABT_LANG="ru")

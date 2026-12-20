@@ -43,6 +43,13 @@ def use_project(cwd):
     _lang_cache = None
 
 
+def set_lang(value):
+    """Язык текстов до следующего use_project: сводке его задаёт читатель, а не проект."""
+    global _lang_cache
+    if value in SUPPORTED:
+        _lang_cache = value
+
+
 def _read_lang_file(base):
     try:
         with open(os.path.join(base, LANG_FILE), encoding="utf-8") as fh:
@@ -985,6 +992,12 @@ MESSAGES = {
         "en": "CONFIRM [W/Write]: a commit the review gate cannot match against an approval. "
               "Yes - commit anyway, No - the agent stages it with a separate command.",
     },
+    "review.config_relocation": {
+        "ru": "CONFIRM [W/Write]: git config {setting} переносит рабочую копию или конфигурацию - "
+              "после этого шлюз ревью сверял бы не те файлы, что уйдут в коммит.",
+        "en": "CONFIRM [W/Write]: git config {setting} moves the working tree or the configuration - "
+              "after that the review gate would check other files than the ones committed.",
+    },
     "review.switch_write": {
         "ru": "CONFIRM [W/Write]: {path} включает шлюз ревью в этом проекте - удалить или "
               "изменить его значит выключить проверку коммитов.",
@@ -1137,4 +1150,92 @@ MESSAGES = {
               "without a copy - even when the user asks you not to ask. Do what git can restore "
               "on such a request, and say how to restore it.",
     },
+
+    # --- team_health.py: девять проверок настройки методологии в проекте ---
+    "health.roles": {"ru": "Команда ролей развёрнута", "en": "Agent team deployed"},
+    "health.roles_ok": {"ru": "ролей методологии в .claude/agents: {count}",
+                        "en": "methodology roles in .claude/agents: {count}"},
+    "health.roles_no": {"ru": "ролей нет - скилл setup-agent-team",
+                        "en": "no roles - run the setup-agent-team skill"},
+    "health.adapted": {"ru": "Роли адаптированы под проект", "en": "Roles adapted to the project"},
+    "health.adapted_ok": {"ru": "заглушек <your-...> нет", "en": "no <your-...> placeholders"},
+    "health.adapted_left": {"ru": "заглушки остались: {files}", "en": "placeholders left in: {files}"},
+    "health.adapted_no_roles": {"ru": "сначала разверните команду", "en": "deploy the team first"},
+    "health.review_gate": {"ru": "Шлюз ревью", "en": "Review gate"},
+    "health.review_gate_ok": {"ru": "коммит кода ждёт одобрения code-reviewer",
+                              "en": "code commits wait for code-reviewer approval"},
+    "health.review_gate_off": {"ru": "выключен: нет файла .claude/.review-gate",
+                               "en": "off: no .claude/.review-gate file"},
+    "health.review_gate_no_reviewer": {"ru": "включатель есть, но нет роли code-reviewer - шлюз не действует",
+                                       "en": "the switch exists, but there is no code-reviewer role - the gate is off"},
+    "health.language": {"ru": "Язык сообщений", "en": "Message language"},
+    "health.language_ok": {"ru": "выбран: {value}", "en": "chosen: {value}"},
+    "health.language_no": {"ru": "не выбран - агент спросит в начале сессии",
+                           "en": "not chosen - the agent asks at session start"},
+    "health.branches": {"ru": "Политика веток", "en": "Branch policy"},
+    "health.branches_ok": {"ru": "git config abt.branches = {value}", "en": "git config abt.branches = {value}"},
+    "health.branches_no": {"ru": "не задана - агент спросит", "en": "not set - the agent asks"},
+    "health.branches_no_git": {"ru": "не репозиторий git - не нужна", "en": "not a git repository - not needed"},
+    "health.verify": {"ru": "Команда тестов для verify.py", "en": "Test command for verify.py"},
+    "health.verify_ok": {"ru": "{value}", "en": "{value}"},
+    "health.verify_no": {"ru": "не задана - Stop-хук не проверяет тесты",
+                         "en": "not set - the Stop hook does not run tests"},
+    "health.models": {"ru": "Внешние модели для ревью", "en": "External review models"},
+    "health.models_ok": {"ru": "agents.config: {value}", "en": "agents.config: {value}"},
+    "health.models_no": {"ru": "нет agents.config с [side_a] и [side_b]",
+                         "en": "no agents.config with [side_a] and [side_b]"},
+    "health.project_map": {"ru": "Карта проекта", "en": "Project map"},
+    "health.project_map_ok": {"ru": "PROJECT_MAP.md есть", "en": "PROJECT_MAP.md exists"},
+    "health.project_map_no": {"ru": "нет PROJECT_MAP.md", "en": "no PROJECT_MAP.md"},
+    "health.single_install": {"ru": "Нет двойной установки", "en": "No double installation"},
+    "health.single_install_ok": {"ru": "хуки срабатывают один раз", "en": "hooks run once"},
+    "health.single_install_no": {"ru": "хуки и в .claude/hooks, и в плагине - срабатывают дважды",
+                                 "en": "hooks are both in .claude/hooks and in the plugin - they run twice"},
+    "health.summary": {"ru": "{name}: настроено {score} из {total}", "en": "{name}: {score} of {total} set up"},
+    "health.click_hint": {"ru": "Нажмите - подробности справа", "en": "Click for details on the right"},
+    "health.done_title": {"ru": "Настроено: {count}", "en": "Set up: {count}"},
+    "health.missing_title": {"ru": "Не хватает:", "en": "Missing:"},
+    # Кнопки панели Orca и задания агенту для пунктов, которые плагин сам не настроит
+    "health.btn_agent": {"ru": "Поручить агенту", "en": "Ask the agent"},
+    "health.btn_gate_on": {"ru": "Включить", "en": "Turn on"},
+    "health.btn_branches_auto": {"ru": "Работать в ветках", "en": "Use branches"},
+    "health.btn_branches_off": {"ru": "Работать в основной", "en": "Work in main"},
+    "health.btn_lang_ru": {"ru": "Русский", "en": "Русский"},
+    "health.btn_lang_en": {"ru": "English", "en": "English"},
+    "health.ask_roles": {"ru": "Разверни команду ролей agents-best-teams в этом проекте - скилл setup-agent-team.",
+                         "en": "Deploy the agents-best-teams role team in this project - the setup-agent-team skill."},
+    "health.ask_adapted": {"ru": "В ролях .claude/agents остались заглушки <your-...>. Найди эти роли и адаптируй "
+                                 "их под проект по скиллу setup-agent-team.",
+                           "en": "Roles in .claude/agents still have <your-...> placeholders. Find these roles and "
+                                 "adapt them to the project with the setup-agent-team skill."},
+    "health.ask_reviewer": {"ru": "Добавь в команду роль code-reviewer (скилл setup-agent-team) и включи шлюз ревью: "
+                                  "файл .claude/.review-gate.",
+                            "en": "Add the code-reviewer role to the team (the setup-agent-team skill) and turn on "
+                                  "the review gate: the .claude/.review-gate file."},
+    "health.ask_verify": {"ru": "Найди команду, которая запускает тесты этого проекта, и запиши её для Stop-хука "
+                                "verify.py в ~/.claude/agents-best-teams/verify.json. Запись подтверждаю я.",
+                          "en": "Find the command that runs this project's tests and record it for the verify.py "
+                                "Stop hook in ~/.claude/agents-best-teams/verify.json. I confirm the write."},
+    "health.ask_models": {"ru": "Создай agents.config в корне проекта по agents.config.example из плагина "
+                                "agents-best-teams и заполни [side_a] и [side_b]. Ключи не нужны - они в окружении.",
+                          "en": "Create agents.config in the project root from agents.config.example in the "
+                                "agents-best-teams plugin and fill in [side_a] and [side_b]. No keys - they are in "
+                                "the environment."},
+    "health.ask_project_map": {"ru": "Составь PROJECT_MAP.md в корне проекта: что где лежит, точки входа, как "
+                                     "запустить и проверить.",
+                               "en": "Write PROJECT_MAP.md in the project root: what is where, the entry points, "
+                                     "how to run and check it."},
+    "health.ask_single_install": {"ru": "Хуки agents-best-teams стоят дважды: копией в .claude/hooks и плагином. "
+                                        "Убери ручную копию по docs/update.md плагина. Перед удалением покажи, что "
+                                        "удаляешь, и дождись моего подтверждения.",
+                                  "en": "The agents-best-teams hooks are installed twice: a copy in .claude/hooks and "
+                                        "the plugin. Remove the manual copy following the plugin's docs/update.md. "
+                                        "Show what you delete and wait for my confirmation first."},
+    "health.fix_refused": {"ru": "{check}: это не настраивается кнопкой ({reason})",
+                           "en": "{check}: this cannot be set up by a button ({reason})"},
+    "health.html_title": {"ru": "Настройка agents-best-teams по проектам",
+                          "en": "agents-best-teams setup by project"},
+    "health.html_project": {"ru": "Проект", "en": "Project"},
+    "health.html_score": {"ru": "Готово", "en": "Done"},
+    "health.html_missing": {"ru": "Чего не хватает", "en": "What is missing"},
 }
