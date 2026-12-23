@@ -170,7 +170,7 @@ def orca_hints():
     orca = os.environ.get("ORCA_CLI_COMMAND")
     if not orca:
         return []
-    parts = [msg("session.orca", orca=orca)]
+    parts = [msg("session.orca", orca=orca), msg("session.orca_mail", orca=orca)]
     if os.environ.get("ORCA_CHAT_SCRATCH_DIR"):
         parts.append(msg("session.orca_visuals"))
     return parts

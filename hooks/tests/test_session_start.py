@@ -416,6 +416,16 @@ class TestOrca(SessionStartTestCase):
     def test_no_hint_outside_orca(self):
         self.assertNotIn("Orca", run_hook(self.cwd) or "")
 
+    def test_hint_says_how_to_reach_a_sleeping_session(self):
+        # Без подсказки агент смотрит в ListAgents, спящего чата там нет, и он отвечает
+        # «сессия закрыта» - 0 из 5 живых прогонов 23.12.2026
+        for lang in ("ru", "en"):
+            hint = run_hook(self.cwd, extra_env={"ORCA_CLI_COMMAND": "orca.exe", "ABT_LANG": lang}) or ""
+            # Без последних ответов чатов: с ними и с --json список занял 50 000 символов, и в нём чужая работа
+            self.assertIn("orca.exe agent list | grep -v 'last reply:'", hint)
+            self.assertIn({"ru": "по просьбе пользователя", "en": "when the user asks"}[lang], hint)
+            self.assertIn("orca.exe orchestration send --to orca_session_id:<id> --type question", hint)
+
     def test_visuals_only_with_chat_scratch_dir(self):
         plain = run_hook(self.cwd, extra_env={"ORCA_CLI_COMMAND": "orca.exe"}) or ""
         chat = run_hook(self.cwd, extra_env={"ORCA_CLI_COMMAND": "orca.exe", "ORCA_CHAT_SCRATCH_DIR": "x"}) or ""

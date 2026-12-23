@@ -117,6 +117,7 @@ Not everything starts working the moment you install. The precise picture:
 | **`verify.py` Stop hook** | one line of config | Wired by the plugin but silent until you name your test command in your user file `~/.claude/agents-best-teams/verify.json`: `{"C:/projects/my-app": "npm test"}`. Outside the repository on purpose, so a cloned repo cannot plant a command. Wiring — [hooks/README.md](hooks/README.md) |
 | **Orca panel** | manual only | In [Orca](https://github.com/stablyai/orca) the status bar shows how many of the nine project setup items are done, and the side panel lists what is missing with buttons that set it up or hand it to an agent. Installed separately, as an Orca plugin — [docs/install.md](docs/install.md#orca) |
 | **Triangulation** | manual only | Needs `agents.config` and external model keys — [docs/models.md](docs/models.md). In [Orca](https://github.com/stablyai/orca) a Codex worker gives the second-vendor opinion on the Codex subscription, no key — the plugin says so at session start, details in [principle 05](principles/05-triangulated-review.md#side-через-воркер-другого-агента--orca) |
+| **Mail to another session** | automatic in Orca | Ask the agent to tell another Orca chat something: it finds the chat and sends mail that wakes it even if it sleeps |
 
 **Activation comes first.** After installing, Claude Code prints either `Plugin is now active.` or `Run /reload-plugins to activate.` In the second case nothing works until you run that command.
 

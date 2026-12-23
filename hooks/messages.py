@@ -803,6 +803,28 @@ MESSAGES = {
               "then `{orca} orchestration worker-read --dispatch <id> --full --json`.\n"
               "- Do not run more than three rounds: after that the human decides.",
     },
+    # Письмо другой сессии. Без подсказки агент ищет её в ListAgents, где спящих чатов нет.
+    # Проверено 23.12.2026 на Orca 1.4.319: чат с завершённым процессом проснулся и ответил
+    "session.orca_mail": {
+        "ru": "Другой сессии (чату) пиши только по просьбе пользователя или по правилам проекта. В Orca - письмом: "
+              "оно будит и спящий чат, а ListAgents и SendMessage спящих не видят.\n"
+              "- Найди ID: `{orca} agent list | grep -v 'last reply:'` (проект - первая строка записи, роль - "
+              "`title`). Подходят несколько или ни один - спроси пользователя.\n"
+              "- Напиши: `{orca} orchestration send --to orca_session_id:<id> --type question --subject '<тема>' "
+              "--body '<текст>' --json`; передаёшь работу - `--type handoff`. Без типа письмо не будит.\n"
+              "- Затем заверши ход: ответ придёт в этот чат сам.\n"
+              "- Не пиши через `agent send`: сообщение выглядит как слова пользователя. Каждое письмо запускает "
+              "ход и тратит лимит - не буди ради «спасибо».",
+        "en": "Write to another session (chat) only when the user asks or the project rules say so. In Orca, use mail: "
+              "it wakes a sleeping chat too, while ListAgents and SendMessage do not see sleeping ones.\n"
+              "- Find the ID: `{orca} agent list | grep -v 'last reply:'` (the project is the first line of an "
+              "entry, the role is `title`). Several match or none does - ask the user.\n"
+              "- Write: `{orca} orchestration send --to orca_session_id:<id> --type question --subject '<topic>' "
+              "--body '<text>' --json`; to hand work over, `--type handoff`. Without a type the mail wakes no one.\n"
+              "- Then end your turn: the answer comes to this chat by itself.\n"
+              "- Do not use `agent send`: the message looks like the user's own words. Every mail starts a turn and "
+              "spends the limit - do not wake anyone for a thank-you.",
+    },
     "session.compact_ledger": {
         "ru": "Контекст только что сжат, а в проекте есть ledger длинной задачи: {files}. Прежде чем "
               "продолжать, прочитай его и .agent-ledger/calls.md: после сжатия память разговора неполна. "
