@@ -139,6 +139,25 @@ class TestManifests(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertTrue(manifest["interface"].get(field))
 
+    def test_start_hook_names_every_skill(self):
+        # Codex с 0.176 показывает модели только имена скиллов: без подсказки они не
+        # открывались ни разу - 0 из 5 живых прогонов 23.12.2026
+        builder = load_builder()
+        files = builder.build()
+        hooks = json.loads(files[builder.PACKAGE_REL + "/hooks/hooks.json"])["hooks"]
+        self.assertEqual(list(hooks), ["SessionStart"])
+        handler = hooks["SessionStart"][0]["hooks"][0]
+        for key in ("command", "commandWindows"):
+            self.assertIn("process.md", handler[key])
+            # В Windows хук выполняет PowerShell: %PLUGIN_ROOT% там не раскрывается, и хук падал.
+            # ${PLUGIN_ROOT} Codex подставляет сам (проверено на 0.179.0)
+            self.assertIn("${PLUGIN_ROOT}", handler[key])
+        hint = files[builder.PACKAGE_REL + "/hooks/process.md"]
+        for skill in builder.SKILLS:
+            self.assertIn("`{}`".format(skill), hint)
+        # type в консоли Windows портит всё, кроме ASCII
+        hint.encode("ascii")
+
     def test_marketplace_points_at_the_package(self):
         market = json.loads(read(MARKETPLACE))
         self.assertTrue(market["name"])

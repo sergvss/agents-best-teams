@@ -83,12 +83,16 @@ codex plugin add agents-best-teams@sergvss
 codex plugin list --marketplace sergvss
 ```
 
+**Подтверди хук старта, без него скиллы почти не работают.** Открой Codex, введи `/hooks` (в настольном приложении - **Settings > Hooks**) и доверь хук `SessionStart` от `agents-best-teams`. Он только выводит файл [hooks/process.md](../codex/agents-best-teams/hooks/process.md) - подсказку, какой скилл когда открыть. Codex с версии 0.176 показывает модели одни имена скиллов, без описаний, и сама она их не открывала: 0 из 5 прогонов, с подсказкой - 14 из 15 (Codex 0.179, `gpt-6-luna`). После обновления плагина Codex может попросить подтвердить хук снова.
+
+Не хочешь хук - скопируй текст этого файла в `AGENTS.md` проекта. Ещё путь - вернуть описания: `omit_skill_descriptions = false` в разделе `[features]` файла `~/.codex/config.toml`, но это слабее: 3 из 5.
+
 Обновить: `codex plugin marketplace upgrade sergvss`. Удалить: `codex plugin remove agents-best-teams@sergvss`.
 
-**Что входит.** Девять скиллов процесса: `clarify-task`, `test-first`, `debug-root-cause`, `start-branch`, `finish-branch`, `implementation-path`, `planning-checklist`, `context-checklist`, `tool-checklist`. Codex выбирает скилл по описанию сам. Полный чек-лист лежит рядом со скиллом, в `references/`. Текст переписан там, где механика Claude Code в Codex не работает: работа роли - отдельному агенту через `spawn_agent`, вместо окна хука - вопрос пользователю, `rg` и `apply_patch` вместо инструментов Grep, Read и Edit, worktree - через `codex --worktree` или `git worktree add`.
+**Что входит.** Девять скиллов процесса: `clarify-task`, `test-first`, `debug-root-cause`, `start-branch`, `finish-branch`, `implementation-path`, `planning-checklist`, `context-checklist`, `tool-checklist`. Какой скилл когда открыть, говорит хук старта. Полный чек-лист лежит рядом со скиллом, в `references/`. Текст переписан там, где механика Claude Code в Codex не работает: работа роли - отдельному агенту через `spawn_agent`, вместо окна хука - вопрос пользователю, `rg` и `apply_patch` вместо инструментов Grep, Read и Edit, worktree - через `codex --worktree` или `git worktree add`.
 
 **Чего нет.**
-- **Защитных хуков.** В Codex у хука нет окна подтверждения `ask`: правила «спроси человека» пришлось бы переделать в отказ, а это другая защита. Защиту в Codex дают его песочница и правила одобрения.
+- **Защитных хуков.** В Codex у хука нет окна подтверждения `ask`: правила «спроси человека» пришлось бы переделать в отказ, а это другая защита. Замер на 4 742 командах Codex из истории сопровождающего: `guard.py` не остановил бы ни одной опасной, три срабатывания - ложные. Защиту в Codex дают его песочница и правила одобрения.
 - **Ролей.** У роли Codex нельзя задать свои права: ревьюер получил бы запись наравне с разработчиком, а матрица прав - основа ролей методологии.
 - **Скиллов про роли и хуки:** `setup-agent-team`, `diagnose-hooks`, `permission-checklist`.
 

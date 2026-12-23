@@ -141,7 +141,7 @@ The skill reads your stack, proposes a roster, copies the templates and adapts t
 
 **The role catalogue — who does what** — [templates/README.md](templates/README.md).
 **The concepts you will meet — Tier, risk classes, 2-of-3, agent memory** — [docs/concepts.en.md](docs/concepts.en.md).
-**Codex:** the development process — nine skills — installs as a Codex plugin: `codex plugin marketplace add sergvss/agents-best-teams`, then `codex plugin add agents-best-teams@sergvss`. Hooks and roles stay Claude Code only — [why](docs/install.md#codex).
+**Codex:** the development process — nine skills — installs as a Codex plugin: `codex plugin marketplace add sergvss/agents-best-teams`, then `codex plugin add agents-best-teams@sergvss`. Then trust its start hook in `/hooks`: it only prints which skill to open when, and without it Codex does not open the skills. Protective hooks and roles stay Claude Code only — [why](docs/install.md#codex).
 
 **Other platforms and manual installation** — [docs/install.md](docs/install.md).
 **First run, step by step** — [docs/quick-start.md](docs/quick-start.md).

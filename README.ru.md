@@ -140,7 +140,7 @@
 > Проверять защиту опасной командой вроде `rm -rf .` нельзя: если хук не работает — а именно это ты и проверяешь, — она выполнится.
 
 **Каталог ролей — кто что делает** — [templates/README.md](templates/README.md).
-**Codex:** процесс разработки — девять скиллов — ставится как плагин Codex: `codex plugin marketplace add sergvss/agents-best-teams`, затем `codex plugin add agents-best-teams@sergvss`. Хуки и роли остаются только в Claude Code — [почему](docs/install.md#codex).
+**Codex:** процесс разработки — девять скиллов — ставится как плагин Codex: `codex plugin marketplace add sergvss/agents-best-teams`, затем `codex plugin add agents-best-teams@sergvss`. После установки доверьте его хук старта в `/hooks`: он только выводит, какой скилл когда открыть, а без него Codex скиллы не открывает. Защитные хуки и роли остаются только в Claude Code — [почему](docs/install.md#codex).
 
 **Другие платформы и ручная установка** — [docs/install.md](docs/install.md).
 **Первый запуск шаг за шагом** — [docs/quick-start.md](docs/quick-start.md).

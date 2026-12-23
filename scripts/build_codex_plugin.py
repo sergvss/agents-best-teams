@@ -3,9 +3,9 @@
 """
 Сборщик пакета agents-best-teams для OpenAI Codex.
 
-В пакет идёт только слой процесса: процессные скиллы и их чек-листы. Хуков и
-ролей в нём нет: в Codex у хука нет окна подтверждения `ask`, а роли Codex не
-получают своих прав.
+В пакет идёт только слой процесса: процессные скиллы, их чек-листы и подсказка при
+старте сессии, когда какой скилл открыть. Защитных хуков и ролей в нём нет: в Codex у
+хука нет окна подтверждения `ask`, а роли Codex не получают своих прав.
 
 Что делает:
 - копирует выбранные скиллы в codex/agents-best-teams/skills/<скилл>/SKILL.md;
@@ -164,6 +164,36 @@ REPLACEMENTS = [
 ]
 
 
+# Подсказка «когда какой скилл» при старте сессии. Codex с 0.176 даёт модели только имена
+# скиллов, без описаний, и сама она их не открывала: 0 из 5 живых прогонов, с подсказкой - 14 из 15.
+# ASCII: консоль Windows портит остальное
+PROCESS_HINT = """Development process agents-best-teams. Before you act or answer with a plan, open the matching skill (read its SKILL.md) and follow it:
+- a bug or new logic, even one small function - `test-first`
+- a plan or a breakdown into tasks is asked for, or the task is bigger than one edit - `planning-checklist`, before you write the plan
+- the request leaves open what exactly to build - `clarify-task`
+- a failing test or a failure whose cause is unclear - `debug-root-cause`
+- a contract changes: API, database schema, several layers together - `implementation-path`
+- about to change more than a couple of lines of code on main, master or the default branch - `start-branch`
+- a command that deletes or changes data or files in bulk - `tool-checklist`
+- handing work to another agent - `context-checklist`
+- work on a branch is done - `finish-branch`
+The skills add up: new logic on main needs both `start-branch` and `test-first`. A question about the code, or a line-or-two edit that is neither a bug fix nor new logic (a typo, a text, a config value), needs no skill.
+"""
+
+
+def start_hook():
+    # Хук только выводит файл: без Python и без решений о правах
+    handler = {
+        "type": "command",
+        "command": 'cat "${PLUGIN_ROOT}/hooks/process.md"',
+        # ${...} подставляет Codex; %PLUGIN_ROOT% не раскрылся бы: хук в Windows выполняет PowerShell
+        "commandWindows": 'type "${PLUGIN_ROOT}\\hooks\\process.md"',
+        "timeout": 10,
+    }
+    data = {"hooks": {"SessionStart": [{"hooks": [handler]}]}}
+    return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+
+
 def read_source(rel):
     # Перевод строк приводится к LF: при autocrlf на Windows исходник приходит с CRLF
     with io.open(os.path.join(REPO, rel), encoding="utf-8", newline="") as fh:
@@ -229,7 +259,8 @@ def manifest():
         "version": version,
         "description": "Development process for coding agents: clarify the task, plan, work in a branch, "
                        "test first, debug from the root cause, finish the branch. Process layer only: "
-                       "no protective hooks and no roles. Skills are in Russian.",
+                       "no protective hooks and no roles; the start hook only prints which skill to open. "
+                       "Skills are in Russian.",
         "author": {"name": "sergvss", "url": "https://github.com/sergvss"},
         "homepage": GITHUB,
         "repository": GITHUB,
@@ -269,7 +300,8 @@ def marketplace():
 
 def build():
     """Весь пакет в памяти: {путь от корня репозитория: текст}."""
-    files = {PACKAGE_REL + "/.codex-plugin/plugin.json": manifest(), MARKETPLACE_REL: marketplace()}
+    files = {PACKAGE_REL + "/.codex-plugin/plugin.json": manifest(), MARKETPLACE_REL: marketplace(),
+             PACKAGE_REL + "/hooks/hooks.json": start_hook(), PACKAGE_REL + "/hooks/process.md": PROCESS_HINT}
     for skill in sorted(SKILLS):
         files["{}/skills/{}/SKILL.md".format(PACKAGE_REL, skill)] = build_skill(skill)
         for name in SKILLS[skill]:
