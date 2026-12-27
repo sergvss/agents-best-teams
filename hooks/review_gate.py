@@ -55,7 +55,7 @@ import time
 from messages import msg, use_project
 # Разбор команды общий с guard.py: cd, sh -c и обёртки понимаются одинаково.
 from guard import (
-    GIT_GLOBAL_WITH_VALUE, MAX_NESTING, SHELL_WRAPPERS, WRITE_TOOLS, basename, comparable,
+    GIT_GLOBAL_WITH_VALUE, MAX_NESTING, OUTPUT_REDIRECTS, SHELL_WRAPPERS, WRITE_TOOLS, basename, comparable,
     confirm, deny, emit_confirmation, expand_assigned, is_absolute, next_workdir, note_platform_write,
     path_basename, project_root, remember_assignments, command_tokens, masked_segments,
     shell_strings, substitutions_in, unmask, written_paths, flag_takes_next, WRAPPER_OWN_FLAGS,
@@ -263,10 +263,16 @@ def segments(command, base, depth=0, lost_from=False, assigned=None, workdir=Non
                 lost = False
             continue
         if basename(tokens[0]) in SHELL_WRAPPERS:
-            for inner in shell_strings(tokens):
+            strings = shell_strings(tokens)
+            for inner in strings:
                 for item in segments(inner, resolve(base, workdir), depth + 1, lost):
                     yield item
-            continue
+            if strings:
+                # Строка разобрана выше, у самой оболочки остались перенаправления:
+                # bash -c 'gen' > файл. true - команда, которая файлов не меняет
+                tail = next((i for i, token in enumerate(tokens) if token in OUTPUT_REDIRECTS), len(tokens))
+                tokens = ["true"] + tokens[tail:]
+            # bash gen.sh - неизвестная команда, как и ./gen.sh: скрипт мог изменить файлы
         yield tokens, resolve(base, workdir), workdir, lost
 
 
@@ -413,6 +419,9 @@ def is_read_only(tokens):
         return False
     if name in READ_ONLY_COMMANDS:
         return True
+    if name in SHELL_WRAPPERS:
+        # bash -n gen.sh только проверяет синтаксис
+        return bool(args) and args[0] in ("-n", "--version")
     if name in ("python", "python3", "py") and "-m" in args:
         module = args[args.index("-m") + 1] if args.index("-m") + 1 < len(args) else ""
         return module in PYTHON_TEST_MODULES

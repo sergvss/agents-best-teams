@@ -744,7 +744,13 @@ class TestEnv(GuardTestCase):
                 self.assertAllowed(bash(command))
 
     def test_shell_flags_glued_with_c(self):
-        for command in ['bash -lc "rm -rf /"', 'bash -ec "rm -rf /"', 'bash -l -c "rm -rf /"', 'sh -xc "rm -rf /"']:
+        for command in ['bash -lc "rm -rf /"', 'bash -ec "rm -rf /"', 'bash -l -c "rm -rf /"', 'sh -xc "rm -rf /"',
+                        'bash -euo pipefail -c "rm -rf /"', 'bash -o pipefail -c "rm -rf /"',
+                        'bash 2>/dev/null -c "rm -rf /"', 'bash >log -c "rm -rf /"', 'bash </dev/null -c "rm -rf /"',
+                        'bash -l 2>&1 -c "rm -rf /"', 'bash -c 2>/dev/null "rm -rf /"', 'bash <<<x -c "rm -rf /"',
+                        'bash $OPTS -c "rm -rf /"', 'bash ${X:+-x} -c "rm -rf /"', 'bash -c "$X; rm -rf /"',
+                        'bash -oc pipefail "rm -rf /"', 'bash -oec pipefail "rm -rf /"',
+                        'sh -c -e "rm -rf /"', 'bash -c -- "rm -rf /"', 'bash --norc -c "rm -rf /"']:
             with self.subTest(command=command):
                 self.assertBlocked(bash(command))
         self.assertAllowed(bash('bash -lc "npm test" > /tmp/log 2>&1'))

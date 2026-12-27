@@ -221,6 +221,31 @@ class CommitGate(GateTestCase):
                 self.assertEqual(self.decide(command)[0], "ask")
         self.assertEqual(self.decide("cat <<'EOF'\n$(git commit -m fix)\nEOF"), (None, None))
 
+    def test_script_run_by_shell_makes_commit_unverifiable(self):
+        # Скрипт мог изменить файлы после одобрения: ./gen.sh шлюз видел, bash gen.sh - нет
+        self.write("app.py", "print(2)\n")
+        self.git("add", "app.py")
+        self.approve()
+        for command in ["bash gen.sh && git commit -am fix", "sh ./gen.sh; git commit -am fix",
+                        "bash gen.sh -c ls && git commit -am fix"]:
+            with self.subTest(command=command):
+                decision, text = self.decide(command)
+                self.assertEqual(decision, "ask")
+                self.assertIn("cannot match", text)
+        # Строка для bash -c разобрана целиком - неизвестного в ней нет
+        # bash -n только проверяет синтаксис
+        for command in ['bash -lc "git commit -m fix"', 'bash -c "ls" && git commit -m fix',
+                        "bash -n gen.sh && git commit -m fix", "bash --version && git commit -m fix"]:
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command), (None, None))
+
+    def test_shell_script_cannot_write_approvals(self):
+        for command in ["bash gen.sh > .git/abt-review-approvals.json",
+                        "bash -c 'gen' > .git/abt-review-approvals.json"]:
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command)[0], "deny")
+        self.assertEqual(self.decide("bash gen.sh > .claude/.review-gate")[0], "ask")
+
     def test_path_after_empty_message_is_seen(self):
         # Пустой аргумент терялся, и путь читался как текст сообщения
         self.write("app.py", "print(2)\n")

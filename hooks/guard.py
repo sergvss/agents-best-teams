@@ -876,9 +876,43 @@ def command_tokens(tokens):
 
 
 def shell_strings(tokens):
-    """Команды, которые оболочка получает строкой: sh -c "...", bash -lc "...", bash -ec "..."."""
-    return [tokens[index + 1] for index in range(1, len(tokens) - 1)
-            if tokens[index] == "--command" or re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", tokens[index])]
+    """
+    Команда, которую оболочка получает строкой: sh -c "...", bash -lc "...", bash -euo pipefail -c "...".
+
+    Ключи читаются до первого обычного аргумента, как в самой оболочке: в
+    `bash gen.sh -c x` это имя скрипта, и -c относится уже к нему.
+    """
+    # Перенаправление может стоять и между ключами: bash 2>/dev/null -c "..."
+    words, skip = [], False
+    for position, token in enumerate(tokens):
+        following = tokens[position + 1] if position + 1 < len(tokens) else ""
+        if skip:
+            skip = False
+        elif token in REDIRECTS:
+            skip = True
+        elif not (token.isdigit() and following in REDIRECTS):
+            words.append(token)
+    tokens = words
+    takes_string, index = False, 1
+    while index < len(tokens):
+        token = tokens[index]
+        # Переменная до -c может оказаться ключами: bash $OPTS -c "..."
+        variable = not takes_string and re.fullmatch(r"\$\S+", token)
+        if token[:1] not in ("-", "+") and not variable:
+            break
+        index += 1
+        if variable:
+            continue
+        if token == "--":
+            break
+        if token.startswith("--"):
+            takes_string = takes_string or token == "--command"
+            index += token in ("--rcfile", "--init-file")
+        else:
+            takes_string = takes_string or (token[0] == "-" and "c" in token)
+            # Каждая -o и -O забирает следующий аргумент: -euo pipefail, -oc pipefail "..."
+            index += token.count("o") + token.count("O")
+    return tokens[index:index + 1] if takes_string else []
 
 
 def split_segments(command, literal=False, depth=0):
