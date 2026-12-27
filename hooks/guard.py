@@ -112,22 +112,23 @@ SHELL_WRAPPERS = {"sh", "bash", "zsh", "dash", "ksh", "ash"}
 
 # Операторы, разделяющие самостоятельные команды. Перенаправления (> и >>)
 # сюда не входят намеренно: они нужны правилу env внутри сегмента.
-# Обратная кавычка здесь потому, что `rm -rf /` — такой же запуск команды,
-# как $(rm -rf /), только вторая форма попадала под скобки, а первая ни подо
-# что: echo `rm -rf /` проходил мимо всех четырёх правил.
-SEGMENT_SEPARATORS = {";", "|", "||", "&&", "&", "|&", ";;", "(", ")", "`"}
-
-# То же множество для shlex. По умолчанию punctuation_chars=True даёт
-# ();<>|& — обратной кавычки там нет, и без неё она приклеивалась к слову.
-PUNCTUATION_CHARS = "();<>|&`"
+# Подстановки `...` и $(...) раньше заменяет метками read_shell.
+SEGMENT_SEPARATORS = {";", "|", "||", "&&", "&", "|&", ";;", "(", ")"}
+# Метка настоящего разделителя: '&&' в кавычках - обычный аргумент, а не оператор
+SEPARATOR_MARK = "\1"
+# Все операторы, от длинных к коротким: read_shell отделяет их пробелами
+OPERATORS = re.compile(r"&>>|&&|\|\||\|&|;;|&>|>>|>\||>&|<<|<&|<>|[;<>|&]")
+# Перенаправления вывода: за ними стоит файл, в который пишут
+OUTPUT_REDIRECTS = (">", ">>", ">|", "&>", "&>>", ">&")
+REDIRECTS = OUTPUT_REDIRECTS + ("<", "<<", "<<<", "<<-", "<&", "<>")
 
 # Глобальные ключи git, забирающие значение отдельным токеном: git -C <путь> push.
 GIT_GLOBAL_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
                          "--config-env", "--super-prefix"}
 
-# Глубина раскрытия вложенных sh -c. Дальше начинается не ошибка агента,
-# а намеренная обфускация, которую эти хуки закрывать не берутся.
-MAX_NESTING = 3
+# Глубина раскрытия вложенных sh -c и подстановок. Глубже хук не разбирает,
+# а показывает команду человеку: в обычной работе столько уровней не бывает.
+MAX_NESTING = 10
 
 # Примеры конфигов коммитятся намеренно и секретов не содержат.
 ENV_ALLOWED = {".env.example", ".env.sample", ".env.template", ".env.dist"}
@@ -564,115 +565,274 @@ def emit_confirmation(permission_mode=""):
     sys.stdout.write(json.dumps(payload, ensure_ascii=True))
 
 
-HEREDOC_START = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+# Ограничитель heredoc: <<EOF, <<-EOF, <<'END OF', <<\EOF. Кавычки или слеш - тело не раскрывается
+HEREDOC_START = re.compile(r"<<(?P<dash>-?)[ \t]*(?:(?P<quote>['\"])(?P<quoted>[^'\"\n]+)(?P=quote)"
+                           r"|(?P<slash>\\?)(?P<word>[A-Za-z_][\w.+-]*))")
 
 
-def heredoc_delimiters(line):
+# Место подстановки в разобранной строке: номер в списке внутренних команд. NUL в
+# команде оболочки не бывает, поэтому спутать его с текстом нельзя.
+MARK = re.compile("\0(\\d+)\0")
+
+
+# case ... in: скобка после образца - не конец подстановки. Только на месте команды:
+# в `echo no use case found in file` это обычные слова
+CASE_WORD = re.compile(r"case\s[^\n;]{0,200}?\sin\b|esac\b")
+COMMAND_PLACE = re.compile(r"(?:^|[;&|()\n{]|\b(?:then|do|else))[ \t]*$")
+
+
+class Inner:
+    """Текст, который оболочка раскроет сама: $(...), `...`, <(...), $((...)), тело heredoc."""
+
+    def __init__(self, opening, text, closing, literal=False):
+        self.source = opening + text + closing
+        self.text = text
+        # Тело heredoc аргументом команды не становится
+        self.is_argument = bool(opening)
+        # literal: сам текст не команда, выполнятся только подстановки в нём
+        self.literal = literal
+
+
+def read_heredoc(text, index, delimiter, tabs, nested):
+    """(тело, где продолжается команда) heredoc, тело которого начинается с index."""
+    start = index
+    while index < len(text):
+        end = text.find("\n", index)
+        end = len(text) if end < 0 else end
+        # Как в оболочке: отступ перед ограничителем снимает только <<-, и только табуляции
+        line = text[index:end].rstrip("\r")
+        line = line.lstrip("\t") if tabs else line
+        if line == delimiter:
+            return text[start:index], end + 1
+        # "$(cat <<EOF ... EOF)": bash принимает и скобку сразу после ограничителя
+        if nested and line.startswith(delimiter + ")"):
+            return text[start:index], text.index(delimiter, index) + len(delimiter)
+        index = end + 1
+    return text[start:], len(text)
+
+
+# ${имя//образец/}, ${имя%образец}, ${имя#образец}: оператор образца сразу после имени
+PATTERN_OPERATOR = re.compile(r"!?(?:\w+|[@*])(?:\[[^\]\n]*\])?[/%#^,]")
+
+
+def parameter_end(text, index, quoted):
     """
-    Ограничители heredoc, объявленные в строке, — и только вне кавычек.
+    Где кончается ${...}: индекс парной } или конец текста. index - сразу после ${.
 
-    Внутри кавычек `<<EOF` heredoc'ом не является, а если считать его таковым,
-    появится способ спрятать следующую строку от проверки.
+    Одинарные кавычки внутри двойных действуют только в образце: `"${v//'"'/}"`
+    убирает кавычки из значения, а в `"${v:-it's}"` апостроф - обычный символ.
     """
-    found = []
-    quote = None
-    index = 0
-    while index < len(line):
-        char = line[index]
-        if quote:
-            if char == "\\" and quote == '"':
-                index += 2
-                continue
-            if char == quote:
-                quote = None
+    inner_quote = False
+    quoted = quoted and not PATTERN_OPERATOR.match(text, index)
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+        elif char == "'" and not quoted and not inner_quote:
+            end = text.find("'", index + 1)
+            index = len(text) if end < 0 else end + 1
+        elif char == '"':
+            inner_quote = not inner_quote
             index += 1
-        elif char in "'\"":
-            quote = char
+        elif text.startswith("${", index):
+            index = parameter_end(text, index + 2, quoted or inner_quote) + 1
+        elif text.startswith("$(", index):
+            index = read_shell(text, index + 2, nested=True)[2] + 1
+        elif char == "}" and not inner_quote:
+            return index
+        else:
             index += 1
-        elif char == "<" and line.startswith("<<", index):
-            match = HEREDOC_START.match(line, index)
-            if not match:
-                index += 2
-                continue
-            found.append(match.group(2))
+    return len(text)
+
+
+def read_shell(text, index=0, nested=False, literal=False):
+    """
+    Читает команду так, как её читает оболочка: (строка для lex, подстановки, конец, арифметика).
+
+    Один проход знает про кавычки, экранирование, комментарии и heredoc сразу. Раньше
+    это делили четыре функции, каждая со своим представлением о кавычках, и на стыках
+    терялись команды: после комментария не проверялось ничего, а "$(rm -rf /)" в
+    двойных кавычках считалась текстом (1.51.1).
+
+    В строке для lex подстановки заменены метками, комментарии и тела heredoc убраны,
+    перевод строки вне кавычек - точка с запятой. nested: чтение идёт внутри $( и
+    кончается на парной скобке. literal: тело heredoc или арифметика - кавычки там
+    обычные символы, раскрываются только подстановки.
+    """
+    out, inners, heredocs = [], [], []
+    quote, depth, cases, start, size = None, 0, 0, index, len(text)
+    # Внутри (( )) знак << - сдвиг, а не heredoc
+    arithmetic = 0 if nested and text.startswith("(", index) else None
+    first_group_end = None
+    # Начинается ли здесь новое слово: # открывает комментарий только в начале слова.
+    # По предыдущему символу этого не понять: в `$(date)#x` и `\\ #x` слово продолжается
+    word_start, in_test = True, False
+
+    def operator_text(operator):
+        """Оператор отдельным словом; разделитель команд - с меткой."""
+        return " " + (SEPARATOR_MARK if operator in SEGMENT_SEPARATORS else "") + operator + " "
+
+    def mark(inner):
+        inners.append(inner)
+        return "\0{}\0".format(len(inners) - 1)
+
+    while index < size:
+        char = text[index]
+        at_word_start, word_start = word_start, False
+        if nested and char in "ce" and at_word_start and quote is None and not literal and \
+                CASE_WORD.match(text, index) and COMMAND_PLACE.search(text[max(start, index - 40):index]):
+            cases = max(0, cases + (1 if char == "c" else -1))
+        if quote == "'":
+            quote = None if char == "'" else quote
+            out.append(char)
+            index += 1
+        elif char == "\\":
+            # Обратный слеш в конце строки склеивает её со следующей
+            pair = text[index:index + 2]
+            word_start = at_word_start and pair == "\\\n"
+            out.append("" if pair == "\\\n" else pair)
+            index += 2
+        elif text.startswith("${", index):
+            end = parameter_end(text, index + 2, bool(quote) or literal)
+            source = text[index:end + 1]
+            # Простое ${NAME} остаётся в строке: его значение подставит expand_assigned
+            out.append(source if VARIABLE.fullmatch(source) else
+                       mark(Inner("${", text[index + 2:end], "}" if end < size else "", literal=True)))
+            index = end + 1
+        elif text.startswith("$(", index):
+            _, _, end, is_arithmetic = read_shell(text, index + 2, nested=True)
+            inner = text[index + 2:end]
+            closed = end < size
+            out.append(mark(Inner("$(", inner, ")" if closed else "", literal=is_arithmetic)))
+            index = end + 1
+        elif char == "`":
+            end = index + 1
+            while end < size and text[end] != "`":
+                end += 2 if text[end] == "\\" else 1
+            # Внутри обратных кавычек \` начинает вложенную подстановку
+            inner = re.sub(r"\\([`\\$" + ('"' if quote else "") + "])", r"\1", text[index + 1:end])
+            out.append(mark(Inner("`", inner, "`")))
+            index = end + 1
+        elif literal:
+            index += 1
+        elif char == '"':
+            quote = None if quote else '"'
+            out.append(char)
+            index += 1
+        elif quote:
+            out.append(char)
+            index += 1
+        elif char == "'":
+            quote = "'"
+            out.append(char)
+            index += 1
+        elif text.startswith("$'", index):
+            # $'...' - единственная форма, где \' не закрывает одинарную кавычку
+            end = index + 2
+            while end < size and text[end] != "'":
+                end += 2 if text[end] == "\\" else 1
+            out.append(shlex.quote(text[index + 2:end].replace("\\'", "'")))
+            index = end + 1
+        elif char == "#" and at_word_start and not in_test:
+            end = text.find("\n", index)
+            index = size if end < 0 else end
+        elif char in "<>" and text.startswith("(", index + 1) and arithmetic is None:
+            _, _, end, _ = read_shell(text, index + 2, nested=True)
+            out.append(mark(Inner(char + "(", text[index + 2:end], ")")))
+            index = end + 1
+        elif text.startswith("<<<", index):
+            out.append(operator_text("<<<"))
+            index += 3
+        elif text.startswith("<<", index) and arithmetic is None and HEREDOC_START.match(text, index):
+            match = HEREDOC_START.match(text, index)
+            heredocs.append((match.group("quoted") or match.group("word"), bool(match.group("dash")),
+                             bool(match.group("quote") or match.group("slash"))))
+            out.append(operator_text("<<") + (match.group("word") or "EOF"))
             index = match.end()
-        else:
+        elif char == "\n":
             index += 1
-    return found
-
-
-def strip_heredoc_bodies(command):
-    """
-    Убирает тела heredoc: это данные, а не команды, выполнены они не будут.
-
-    Разбирать их как команды — значит блокировать запись любого текста
-    с примерами: документации, теста, скрипта. Хук, мешающий обычной работе,
-    отключают в первый же день.
-
-    Сама строка с перенаправлением остаётся, поэтому `cat > .env <<EOF`
-    по-прежнему виден правилу env: решает перенаправление, а не текст внутри.
-    """
-    if "<<" not in command:
-        return command
-    lines = command.split("\n")
-    kept = []
-    index = 0
-    while index < len(lines):
-        line = lines[index]
-        kept.append(line)
-        index += 1
-        for delimiter in heredoc_delimiters(line):
-            while index < len(lines) and lines[index].strip() != delimiter:
-                index += 1
-            index += 1   # строка-ограничитель тоже не команда
-    return "\n".join(kept)
-
-
-def newlines_to_separators(command):
-    """
-    Перевод строки вне кавычек — такой же разделитель команд, как точка с запятой.
-
-    Без этого `echo ok\\nrm -rf /` выглядит одной командой echo, и все правила
-    молча пропускают вторую строку.
-    """
-    out = []
-    quote = None
-    for char in command:
-        if quote:
-            out.append(char)
-            if char == quote:
-                quote = None
-        elif char in "'\"":
-            quote = char
-            out.append(char)
+            word_start, in_test = True, False
+            for delimiter, tabs, quoted in heredocs:
+                body, index = read_heredoc(text, index, delimiter, tabs, nested)
+                # Тело - данные, а не команды: разбирать его значит блокировать запись
+                # документации с примерами. Но без кавычек у ограничителя оболочка
+                # выполнит подстановки в нём
+                if not quoted:
+                    out.append(" " + mark(Inner("", body, "", literal=True)) + " ")
+            heredocs = []
+            out.append(operator_text(";"))
+        elif char in "()":
+            out.append(operator_text(char))
+            word_start = True
+            if char == "(":
+                if arithmetic is None and text.startswith("((", index):
+                    arithmetic = depth
+                depth += 1
+            else:
+                if nested and depth == 0:
+                    if not cases:
+                        break
+                else:
+                    depth -= 1
+                if arithmetic is not None and depth <= arithmetic:
+                    arithmetic = None
+                if depth == 0 and first_group_end is None:
+                    first_group_end = index
+            index += 1
+        elif char in ";<>|&":
+            # Операторы делит этот проход, а не shlex: тот склеивал соседние (`;>`, `&&(`),
+            # и после него не отличить оператор от '&&' в кавычках
+            operator = OPERATORS.match(text, index).group(0)
+            out.append(operator_text(operator))
+            word_start = True
+            index += len(operator)
         else:
-            out.append(";" if char in "\n\r" else char)
-    return "".join(out)
+            if at_word_start and text.startswith("[[ ", index):
+                # В [[ $l =~ ^(#|$) ]] решётка - часть образца
+                in_test = True
+            elif text.startswith(" ]]", index):
+                in_test = False
+            word_start = char in " \t\r"
+            out.append(operator_text(";") if char == "\r" else char)
+            index += 1
+    # $((...)) - арифметика, только если вторая скобка парная последней: в
+    # $((cmd); cmd) внутри обычная подоболочка
+    index = min(index, size)
+    is_arithmetic = nested and text.startswith("(", start) and first_group_end == index - 1
+    return "".join(out), inners, index, is_arithmetic
 
 
-def lex(command):
+def lex(line):
     """
-    Разбирает команду на токены, где операторы оболочки — отдельные токены,
-    а содержимое кавычек не режется.
-
-    punctuation_chars=True — то, ради чего берётся shlex вместо регулярок:
-    он не спутает разделитель команд с тем же символом внутри строки.
+    Разбирает строку от read_shell на токены: операторы в ней уже стоят отдельными
+    словами, а содержимое кавычек не режется.
     """
-    lexer = shlex.shlex(newlines_to_separators(command), posix=True,
-                        punctuation_chars=PUNCTUATION_CHARS)
+    lexer = shlex.shlex(line, posix=True)
     lexer.whitespace_split = True
+    # Комментарии уже убрал read_shell. Сам shlex считает комментарием и # внутри
+    # слова: `echo a#b; rm -rf /` терял всё после решётки
+    lexer.commenters = ""
     try:
         return list(lexer)
     except ValueError:
         # Незакрытая кавычка — разбираем грубо, лучше чем не проверить вовсе.
-        return command.split()
+        return line.split()
 
 
-def split_segments(command):
-    """Режет составную команду на сегменты-списки токенов по операторам оболочки."""
+def masked_segments(command, literal=False):
+    """
+    (сегменты, подстановки): команда, разрезанная на списки токенов по операторам.
+
+    Подстановки в токенах остаются метками; текст возвращает unmask. Так видно, в каком
+    месте команды стоит подстановка: переменные и cd до неё действуют и внутри.
+    """
+    line, inners, _, _ = read_shell(re.sub("[\0\1]", "", command), literal=literal)
+    if literal:
+        # В теле heredoc и в арифметике команд нет - только подстановки
+        return [[line]], inners
     segments, current = [], []
-    for token in lex(command):
-        if token in SEGMENT_SEPARATORS:
+    for token in lex(line):
+        if token.startswith(SEPARATOR_MARK):
             if current:
                 segments.append(current)
                 current = []
@@ -680,7 +840,58 @@ def split_segments(command):
             current.append(token)
     if current:
         segments.append(current)
-    return segments
+    return segments, inners
+
+
+def substitutions_in(tokens, inners):
+    """Подстановки, которые встретились в токенах сегмента, по порядку."""
+    return [inners[int(number)] for token in tokens for number in MARK.findall(token)]
+
+
+def unmask(tokens, inners):
+    """Возвращает в токены исходный текст подстановок. Тело heredoc - не аргумент."""
+    return [MARK.sub(lambda m: inners[int(m.group(1))].source, token) for token in tokens
+            if all(inner.is_argument for inner in substitutions_in([token], inners))]
+
+
+def command_tokens(tokens):
+    """
+    Сегмент, который начинается с самой команды: без обёрток и пустых мест перед ней.
+
+    Подстановка на месте команды может раскрыться в пустоту: `$(true) rm -rf /`
+    выполнит rm, поэтому проверяется и то, что стоит за ней. Перенаправление перед
+    командой (`>log rm -rf /`) переносится в конец: правилам нужны и команда, и цель.
+    """
+    tokens, redirects = strip_wrappers(tokens), []
+    while len(tokens) > 1:
+        skip = 1 if tokens[0].isdigit() and tokens[1] in REDIRECTS else 0
+        if tokens[skip] in REDIRECTS and len(tokens) > skip + 2:
+            redirects += tokens[:skip + 2]
+            tokens = strip_wrappers(tokens[skip + 2:])
+        elif MARK.fullmatch(tokens[0]):
+            tokens = strip_wrappers(tokens[1:])
+        else:
+            break
+    return tokens + redirects
+
+
+def shell_strings(tokens):
+    """Команды, которые оболочка получает строкой: sh -c "...", bash -lc "...", bash -ec "..."."""
+    return [tokens[index + 1] for index in range(1, len(tokens) - 1)
+            if tokens[index] == "--command" or re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", tokens[index])]
+
+
+def split_segments(command, literal=False, depth=0):
+    """Все простые команды вызова подряд, включая команды внутри подстановок."""
+    segments, inners = masked_segments(command, literal)
+    found = []
+    for tokens in segments:
+        if depth < MAX_NESTING:
+            for inner in substitutions_in(tokens, inners):
+                found += split_segments(inner.text, inner.literal, depth + 1)
+        if not literal:
+            found.append(unmask(tokens, inners))
+    return [tokens for tokens in found if tokens]
 
 
 def flag_takes_next(token, with_value):
@@ -865,7 +1076,7 @@ def remember_assignments(tokens, assigned):
         return False
     for token in body:
         name, value = ASSIGNMENT.match(token).groups()
-        if any(char in value for char in "$`%"):
+        if any(char in value for char in "$`%\0"):
             assigned.pop(name, None)
         else:
             assigned[name] = value
@@ -911,6 +1122,10 @@ def path_basename(path):
 
 def is_protected_env(path):
     """Файл с секретами, запись в который запрещена. Примеры конфигов исключены."""
+    # Слеш внутри подстановки - не часть пути: .env.$(cat ci/stage) - это .env.<что-то>
+    previous = None
+    while previous != path:
+        previous, path = path, re.sub(r"\$\([^()]*\)|\$\{[^{}]*\}|`[^`]*`", "_", path)
     base = path_basename(path.strip("\"'`"))
     if base in ENV_ALLOWED:
         return False
@@ -961,7 +1176,7 @@ def written_paths(tokens):
     """
     targets = []
     for index, token in enumerate(tokens):
-        if token in (">", ">>", ">|", "&>", ">&") and index + 1 < len(tokens):
+        if token in OUTPUT_REDIRECTS and index + 1 < len(tokens):
             target = tokens[index + 1]
             # `2>&1` — дублирование дескриптора, а не файл, и `> /dev/null`
             # ничего не сохраняет. Считать их записью значило блокировать
@@ -981,7 +1196,7 @@ def written_paths(tokens):
     if not tokens:
         return targets
     command = basename(tokens[0])
-    args = [t for t in tokens[1:] if t not in (">", ">>", ">|", "&>", ">&", "<")]
+    args = [t for t in tokens[1:] if t not in OUTPUT_REDIRECTS + ("<",)]
 
     if command == "sed" and any(a.startswith("-i") for a in args):
         # Первый непозиционный аргумент sed — сам скрипт замены, а не файл:
@@ -1108,7 +1323,7 @@ def check_fs(tokens):
     for target in targets:
         # Переменная в пути опасна сама по себе: при пустом значении путь
         # схлопывается в корень. Проверить её значение хук не может.
-        if "$" in target or "%" in target:
+        if any(char in target for char in "$%`"):
             deny(msg("fs.rm_rf_variable", target=target))
 
         normalized = target.replace("\\", "/")
@@ -1332,7 +1547,14 @@ def check_sql(tokens):
         return
 
     # SQL приезжает отдельным аргументом после -c/-e, кавычки уже сняты лексером.
-    skeleton = sql_skeleton(" ".join(tokens[1:]))
+    # Каждый аргумент разбирается сам: склеенный с остальными `--host=db` читался
+    # как комментарий SQL и гасил всё после себя. Ключ начинает новый запрос
+    parts = []
+    for token in tokens[1:]:
+        # Ключ со значением вплотную: --command="...", -e"..."
+        option = re.match(r"--[A-Za-z][\w-]*(?:=|\Z)|-[ec](?=.)", token)
+        parts.append((";" if token.startswith("-") else "") + sql_skeleton(token[option.end():] if option else token))
+    skeleton = " ".join(parts)
 
     # Каждый оператор проверяется отдельно: WHERE в первом не оправдывает второй.
     for statement in skeleton.split(";"):
@@ -1480,59 +1702,6 @@ def sed_in_place(args):
     return False
 
 
-def executed_substitutions(command):
-    """
-    Тексты подстановок $(...) и `...`, которые оболочка выполнит.
-
-    Ищутся в исходной строке, а не в токенах: shlex снимает кавычки, и после него
-    уже не видно, что в одинарных кавычках '$(rm .env)' - просто текст. Внутри
-    двойных кавычек подстановка выполняется. Закрывающая скобка ищется с учётом
-    кавычек: в $(printf ')'; cat .env) первая ) - часть строки.
-    """
-    found, index, quote, size = [], 0, None, len(command)
-    while index < size:
-        char = command[index]
-        if quote == "'":
-            quote = None if char == "'" else quote
-            index += 1
-            continue
-        if char == "\\":
-            index += 2
-            continue
-        if char == "'" and quote is None:
-            quote = "'"
-        elif char == '"':
-            quote = None if quote == '"' else '"'
-        elif command.startswith("$(", index) and not command.startswith("$((", index):
-            depth, end, inner_quote = 1, index + 2, None
-            while end < size and depth:
-                ch = command[end]
-                # Экранированная скобка \) подстановку не закрывает
-                if ch == "\\" and inner_quote != "'":
-                    end += 2
-                    continue
-                if inner_quote:
-                    inner_quote = None if ch == inner_quote else inner_quote
-                elif ch in "'\"":
-                    inner_quote = ch
-                elif ch == "(":
-                    depth += 1
-                elif ch == ")":
-                    depth -= 1
-                end += 1
-            found.append(command[index + 2:end - 1 if depth == 0 else end])
-            index = end
-            continue
-        elif char == "`":
-            end = command.find("`", index + 1)
-            end = size if end < 0 else end
-            found.append(command[index + 1:end])
-            index = end + 1
-            continue
-        index += 1
-    return found
-
-
 # Вывод содержимого .env в коде интерпретатора: упоминание файла внутри вызова вывода -
 # print(open('.env').read()), console.log(readFileSync('.env')), print(dotenv_values('.env')).
 # Код, который сам разбирает .env и печатает ответ API, значений не выводит: на корпусе
@@ -1647,7 +1816,7 @@ def check_env_bash(tokens):
     # Ищем по токенам, а не по тексту: символ > внутри кавычек оператором
     # не является, и `echo 'пример: > .env'` блокировать нельзя.
     for index, token in enumerate(tokens):
-        if token in (">", ">>", ">|", "&>", ">&") and index + 1 < len(tokens):
+        if token in OUTPUT_REDIRECTS and index + 1 < len(tokens):
             target = tokens[index + 1]
             if is_protected_env(target):
                 blocked(target, msg("env.how_redirect"))
@@ -1655,7 +1824,7 @@ def check_env_bash(tokens):
     if not tokens:
         return
     command = basename(tokens[0])
-    args = [t for t in tokens[1:] if t not in (">", ">>", ">|", "&>", ">&", "<")]
+    args = [t for t in tokens[1:] if t not in OUTPUT_REDIRECTS + ("<",)]
 
     # Чтение со значениями: всё, что прочитал агент, уходит модели (сценарий PI-1).
     # Подстановки $(...) проверяет analyze_bash по исходной строке - с кавычками.
@@ -1696,6 +1865,37 @@ def check_env_bash(tokens):
             blocked(target, msg("env.how_command", command=command))
 
 
+# Правки sed, которые только меняют текст: s/a/b/ и /образец/d. Команды w и e пишут и запускают
+SED_FILTER = re.compile(r"s([/|#,])(?:(?!\1).)*\1(?:(?!\1).)*\1g?|/[^/]*/d")
+
+
+def is_plain_filter(tokens):
+    """cat, tr, grep или sed, который ничего не пишет и не запускает: вывод идёт только дальше."""
+    if any(token in OUTPUT_REDIRECTS and not is_null_device(following)
+           for token, following in zip(tokens, tokens[1:] + [""])):
+        return False
+    if tokens[0] != "sed":
+        return tokens[0] in ("cat", "tr", "grep")
+    args = [token for token in tokens[1:] if token not in ("-e", "-E", "-r")]
+    return bool(args) and all(SED_FILTER.fullmatch(arg) or is_protected_env(arg) for arg in args)
+
+
+def loads_env_silently(tokens, inner, inners):
+    """
+    `. <(tr -d '\\r' < .env)`: значения уходят в оболочку, а не в вывод - как у `source .env`.
+
+    Только фильтры: `cat .env | tee /dev/stderr` и `cat .env >&2` внутри той же
+    подстановки значения напечатали бы. И только первый аргумент: в
+    `. ./show.sh <(cat .env)` значения получает чужой скрипт.
+    """
+    command = command_tokens(tokens)
+    if basename(command[0] if command else "") not in ("source", ".") or \
+            not inner.source.startswith("<(") or inner not in substitutions_in(command[1:2], inners):
+        return False
+    segments, nested = masked_segments(inner.text)
+    return not nested and all(is_plain_filter(segment) for segment in segments)
+
+
 BASH_RULES = {"fs": check_fs, "git": check_git, "sql": check_sql, "env": check_env_bash}
 PATH_RULES = {"env": check_env, "memory": check_memory}
 # env зарегистрировано в обоих наборах, поэтому без дедупликации оно попадает
@@ -1703,44 +1903,45 @@ PATH_RULES = {"env": check_env, "memory": check_memory}
 ALL_RULES = list(BASH_RULES) + [name for name in PATH_RULES if name not in BASH_RULES]
 
 
-def analyze_bash(command, enabled, agent="", depth=0):
+def analyze_bash(command, enabled, agent="", depth=0, assigned=None, workdir=None, literal=False):
     """
-    Проверяет команду посегментно, раскрывая вложенные sh -c.
+    Проверяет команду посегментно, раскрывая вложенные sh -c и подстановки.
 
     Без раскрытия `sh -c 'rm -rf /'` выглядит вызовом sh: имя опасной команды
     спрятано внутри строкового аргумента, и ни одно правило до него не доходит.
+    Подстановка выполняется и внутри двойных кавычек: `echo "$(rm -rf /)"` удаляет
+    так же, как rm, поэтому её текст проходит все те же правила.
     """
     if depth > MAX_NESTING:
+        confirm(msg("guard.nested_too_deep"))
         return
-    command = strip_heredoc_bodies(command)
-    # Подстановка выполняется и внутри двойных кавычек: echo "$(cat .env)" печатает
-    # файл так же, как cat. Текст подстановки - отдельная команда со всем разбором:
-    # обёртками, sh -c и вложенными подстановками
-    if "env" in enabled:
-        for inner in executed_substitutions(command):
-            analyze_bash(inner, {"env"}, agent, depth + 1)
     # Контекст одной команды: переменные, присвоенные в ней, и каталог после cd.
     # Каждый сегмент по отдельности этого не знает, а живой прогон показал, что
     # оболочкой пишут именно так: сначала SC=<каталог> или cd, потом запись.
-    assigned = {}
-    workdir = None
-    for tokens in split_segments(command):
+    # Подстановка получает копию: её собственные cd и присваивания наружу не выходят.
+    assigned = dict(assigned or {})
+    segments, inners = masked_segments(command, literal)
+    for tokens in segments:
+        for inner in substitutions_in(tokens, inners):
+            rules = enabled - {"env"} if not literal and loads_env_silently(tokens, inner, inners) else enabled
+            analyze_bash(inner.text, rules, agent, depth + 1, assigned, workdir, inner.literal)
+        if literal:
+            continue
         tokens = expand_assigned(tokens, assigned)
         if remember_assignments(tokens, assigned):
             continue
         if env_split_unparsed(tokens):
             confirm(msg("guard.env_split_unparsed"))
-        tokens = strip_wrappers(tokens)
+        tokens = expand_assigned(unmask(command_tokens(tokens), inners), assigned)
         if not tokens:
             continue
         if basename(tokens[0]) == "cd":
             workdir = next_workdir(workdir, tokens)
             continue
         if basename(tokens[0]) in SHELL_WRAPPERS:
-            for index in range(1, len(tokens) - 1):
-                if tokens[index] in ("-c", "--command"):
-                    analyze_bash(tokens[index + 1], enabled, agent, depth + 1)
-            continue
+            # Дальше - по обычным правилам: у `bash gen.sh > .env` есть и своя цель записи
+            for inner in shell_strings(tokens):
+                analyze_bash(inner, enabled, agent, depth + 1)
         for name, rule in BASH_RULES.items():
             if name in enabled:
                 rule(tokens)
@@ -1811,7 +2012,11 @@ def main():
     mode = data.get("permission_mode") or ""
 
     if tool_name == "Bash":
-        analyze_bash(tool_input.get("command") or "", enabled, agent)
+        try:
+            analyze_bash(tool_input.get("command") or "", enabled, agent)
+        except RecursionError:
+            # Сотни вложенных подстановок: падение хука пропустило бы вызов
+            confirm(msg("guard.nested_too_deep"))
         emit_confirmation(mode)
         return
 

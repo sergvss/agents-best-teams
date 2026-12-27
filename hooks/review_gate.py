@@ -57,8 +57,8 @@ from messages import msg, use_project
 from guard import (
     GIT_GLOBAL_WITH_VALUE, MAX_NESTING, SHELL_WRAPPERS, WRITE_TOOLS, basename, comparable,
     confirm, deny, emit_confirmation, expand_assigned, is_absolute, next_workdir, note_platform_write,
-    path_basename, project_root, remember_assignments, split_segments,
-    strip_heredoc_bodies, strip_wrappers, written_paths, flag_takes_next, WRAPPER_OWN_FLAGS,
+    path_basename, project_root, remember_assignments, command_tokens, masked_segments,
+    shell_strings, substitutions_in, unmask, written_paths, flag_takes_next, WRAPPER_OWN_FLAGS,
     env_split_value,
 )
 
@@ -113,7 +113,7 @@ REDIRECTS = {">", ">>", ">|", "&>", ">&", "<", "<<", "<<-", "<<<"}
 READ_ONLY_COMMANDS = {
     "echo", "printf", "ls", "cat", "pwd", "true", "test", "[", "head", "tail",
     "grep", "wc", "which", "type", "date", "sleep", "tr", "cut", "sort", "uniq",
-    "chcp", "pytest", "py.test",
+    "chcp", "pytest", "py.test", "basename", "dirname",
 }
 
 # Запуски тестов файлы репозитория не меняют. Замер на 4507 настоящих
@@ -224,7 +224,7 @@ def env_changes_dir(tokens):
     return False
 
 
-def segments(command, base, depth=0, lost_from=False):
+def segments(command, base, depth=0, lost_from=False, assigned=None, workdir=None, literal=False):
     """
     (токены, каталог, workdir) каждой простой команды — как в guard.analyze_bash.
 
@@ -233,17 +233,23 @@ def segments(command, base, depth=0, lost_from=False):
     """
     if depth > MAX_NESTING:
         return
-    assigned = {}
-    workdir = None
+    assigned = dict(assigned or {})
     lost = lost_from
-    for tokens in split_segments(strip_heredoc_bodies(command)):
+    masked, inners = masked_segments(command, literal)
+    for tokens in masked:
+        # Коммит внутри подстановки - такой же коммит: echo "$(git commit -m x)"
+        for inner in substitutions_in(tokens, inners):
+            for item in segments(inner.text, base, depth + 1, lost, assigned, workdir, inner.literal):
+                yield item
+        if literal:
+            continue
         tokens = expand_assigned(tokens, assigned)
         if remember_assignments(tokens, assigned):
             continue
         if basename(tokens[0]) == "env" and env_changes_dir(tokens):
             # env -C <каталог> меняет каталог, а обёртка снимается ниже (ревью 1.48.0).
             lost = True
-        tokens = strip_wrappers(tokens)
+        tokens = expand_assigned(unmask(command_tokens(tokens), inners), assigned)
         if not tokens:
             continue
         if basename(tokens[0]) == "cd":
@@ -257,10 +263,9 @@ def segments(command, base, depth=0, lost_from=False):
                 lost = False
             continue
         if basename(tokens[0]) in SHELL_WRAPPERS:
-            for index in range(1, len(tokens) - 1):
-                if tokens[index] in ("-c", "--command"):
-                    for item in segments(tokens[index + 1], resolve(base, workdir), depth + 1, lost):
-                        yield item
+            for inner in shell_strings(tokens):
+                for item in segments(inner, resolve(base, workdir), depth + 1, lost):
+                    yield item
             continue
         yield tokens, resolve(base, workdir), workdir, lost
 

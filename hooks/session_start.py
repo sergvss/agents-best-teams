@@ -154,7 +154,7 @@ def main():
 
     # Orca - до опт-аута: это не предложение собрать команду, а знание о среде.
     # Вне Orca команды orchestration нет, и подсказка там была бы шумом
-    parts.extend(orca_hints())
+    parts.extend(orca_hints(os.environ.get("CLAUDE_PROJECT_DIR") or cwd))
 
     if os.path.exists(os.path.join(cwd, OPT_OUT)):
         return emit(parts)
@@ -165,12 +165,15 @@ def main():
     return emit(parts)
 
 
-def orca_hints():
+def orca_hints(project):
     """Подсказки для сессии в Orca; вне Orca команды orchestration нет."""
     orca = os.environ.get("ORCA_CLI_COMMAND")
     if not orca:
         return []
-    parts = [msg("session.orca", orca=orca), msg("session.orca_mail", orca=orca)]
+    # Модели проекта важнее: их выбрал человек, а есть ли у него подписка Codex, хук не знает
+    own_models = os.path.isfile(os.path.join(project, "agents.config"))
+    parts = [msg("session.own_models") if own_models else msg("session.orca", orca=orca),
+             msg("session.orca_mail", orca=orca)]
     if os.environ.get("ORCA_CHAT_SCRATCH_DIR"):
         parts.append(msg("session.orca_visuals"))
     return parts
@@ -191,7 +194,7 @@ def after_compaction(project):
     if ledgers:
         parts.append(msg("session.compact_ledger",
                          files=", ".join(".agent-ledger/" + n for n in ledgers)))
-    return parts + orca_hints()
+    return parts + orca_hints(project)
 
 
 def emit(parts):

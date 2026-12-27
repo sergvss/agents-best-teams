@@ -34,7 +34,7 @@ import time
 
 # Тексты для человека — в каталоге сообщений, см. messages.py.
 from messages import msg, use_project
-from guard import basename, split_segments, strip_heredoc_bodies, strip_wrappers
+from guard import basename, split_segments, strip_wrappers
 
 DEFAULT_LOG = os.path.join(".claude", "approval-log.jsonl")
 
@@ -100,7 +100,7 @@ def action_segments(command):
     обёртки вроде sudo и env снимаются; сегменты TEXT_TOOLS пропускаются.
     """
     segments = []
-    for tokens in split_segments(strip_heredoc_bodies(command)):
+    for tokens in split_segments(command):
         tokens = strip_wrappers(tokens)
         if tokens and basename(tokens[0]) not in TEXT_TOOLS:
             segments.append(" ".join(tokens))

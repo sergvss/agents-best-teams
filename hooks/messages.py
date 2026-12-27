@@ -161,6 +161,12 @@ MESSAGES = {
               "its own rules (\\_ separates words), and the protective hook cannot check which "
               "command will run.",
     },
+    "guard.nested_too_deep": {
+        "ru": "CONFIRM [W/Write]: в команде слишком много вложенных подстановок или sh -c. Защитный "
+              "хук не может проверить, какая команда запустится внутри.",
+        "en": "CONFIRM [W/Write]: too many nested substitutions or sh -c levels in the command. The "
+              "protective hook cannot check which command will run inside.",
+    },
     "guard.confirm_context": {
         "ru": "Защитный хук agents-best-teams не заблокировал этот вызов, а попросил "
               "пользователя подтвердить его в окне Claude Code. Пользователь видел такой "
@@ -782,9 +788,18 @@ MESSAGES = {
     # -- session_start -------------------------------------------------------
     # Подсказки для сессии в Orca: ORCA_CLI_COMMAND задана. Проверено 03.12.2026 -
     # три раунда ревью Codex-воркером нашли в защите 15 проблем
+    "session.own_models": {
+        "ru": "Второе мнение на ревью рискованной задачи (безопасность, API, схема данных, деньги, права) дают "
+              "внешние модели из `agents.config` этого проекта. Codex-воркер Orca - только по просьбе пользователя.",
+        "en": "A second opinion on the review of a risky task (security, API, data schema, money, permissions) comes "
+              "from the external models in this project's `agents.config`. Use an Orca Codex worker only when the "
+              "user asks for it.",
+    },
     "session.orca": {
         "ru": "Сессия запущена в Orca. Второе мнение на ревью рискованной задачи (безопасность, API, схема "
-              "данных, деньги, права) даёт Codex-воркер Orca - по подписке Codex, без ключа OpenRouter.\n"
+              "данных, деньги, права) может дать Codex-воркер Orca - по подписке Codex, без ключа OpenRouter.\n"
+              "- Перед первым запуском спроси пользователя, есть ли подписка Codex, если он об этом не говорил. "
+              "Нет - Codex не запускай, обойдись ревью внутри сессии.\n"
               "- Точные команды - из `{orca} skills get orchestration`: интерфейс зависит от версии Orca.\n"
               "- Воркер запускает главная сессия: Orca будит её, а не субагента.\n"
               "- Поручение - только чтение, с тем, что искать. Повтор - узкий: прошлые находки и дифф правки.\n"
@@ -792,8 +807,10 @@ MESSAGES = {
               "`{orca} orchestration worker-read --dispatch <id> --full --json`.\n"
               "- Больше трёх раундов не запускай: дальше решает человек.",
         "en": "This session runs in Orca. A second opinion on the review of a risky task (security, API, data "
-              "schema, money, permissions) comes from an Orca Codex worker - on the Codex subscription, without an "
+              "schema, money, permissions) can come from an Orca Codex worker - on the Codex subscription, without an "
               "OpenRouter key.\n"
+              "- Before the first start ask the user whether they have a Codex subscription, unless they already "
+              "said so. If not, do not start Codex; review inside the session.\n"
               "- Take the exact commands from `{orca} skills get orchestration`: the interface depends on the Orca "
               "version.\n"
               "- The main session starts the worker: Orca wakes it, not a subagent.\n"

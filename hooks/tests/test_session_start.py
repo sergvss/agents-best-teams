@@ -413,6 +413,27 @@ class TestOrca(SessionStartTestCase):
         self.assertIn("orca.exe skills get orchestration", hint)
         self.assertIn("worker-read", hint)
 
+    def test_models_from_agents_config_win_over_codex(self):
+        # Живой случай 27.12.2026: в проекте настроены модели OpenRouter, подписки Codex у
+        # владельца нет, а подсказка отправила агента к Codex-воркеру - тот упал на старте
+        with open(os.path.join(self.cwd, "agents.config"), "w", encoding="utf-8") as fh:
+            fh.write("[side_a]\nmodel = x\n")
+        for source in ("startup", "compact"):
+            for lang in ("ru", "en"):
+                with self.subTest(source=source, lang=lang):
+                    hint = run_hook(self.cwd, source=source,
+                                    extra_env={"ORCA_CLI_COMMAND": "orca.exe", "ABT_LANG": lang}) or ""
+                    self.assertIn("agents.config", hint)
+                    self.assertNotIn("skills get orchestration", hint)
+                    # Письма другим сессиям от моделей не зависят
+                    self.assertIn("orchestration send", hint)
+
+    def test_codex_needs_a_confirmed_subscription(self):
+        for lang, words in (("ru", "спроси пользователя, есть ли подписка"),
+                            ("en", "ask the user whether they have a Codex subscription")):
+            hint = run_hook(self.cwd, extra_env={"ORCA_CLI_COMMAND": "orca.exe", "ABT_LANG": lang}) or ""
+            self.assertIn(words, hint)
+
     def test_no_hint_outside_orca(self):
         self.assertNotIn("Orca", run_hook(self.cwd) or "")
 

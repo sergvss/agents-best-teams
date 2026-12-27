@@ -612,6 +612,183 @@ class TestEnv(GuardTestCase):
             with self.subTest(command=command):
                 self.assertConfirmed(bash(command), "P/Privileged")
 
+    def test_command_inside_substitution_gets_every_rule(self):
+        # 1.51.0: внутри "$(...)" искали только чтение .env, а rm -rf / и DELETE проходили
+        for command in [
+            'echo "$(rm -rf /)"',
+            'echo "a $(rm -rf /) b"',
+            'echo "`rm -rf /`"',
+            'X="$(rm -rf /)"',
+            'git commit -m "$(rm -rf /)"',
+            'echo "$(echo "$(rm -rf /)")"',
+            'echo "$(echo "a)b"; rm -rf /)"',
+            'echo "`echo \\`rm -rf /\\``"',
+            'echo "$((1 + $(rm -rf /)))"',
+            "cat <(rm -rf /)",
+            "ls | tee >(rm -rf /)",
+            "cat <<EOF\n$(rm -rf /)\nEOF",
+            "cat <<EOF\nit's\n`rm -rf /`\nEOF",
+            "echo \"$(psql -c 'DELETE FROM users')\"",
+            "bash -c 'echo \"$(rm -rf /)\"'",
+            # Скобка после образца case подстановку не закрывает
+            'echo "$(case "$x" in a) ls;; b) rm -rf /;; esac)"',
+            # Сегмент из одних присваиваний: здесь разбор падал, а упавший хук пропускает вызов
+            "X=$(ls) Y=$(rm -rf /)",
+            # Переменная из внешней команды внутри подстановки видна
+            'D=/; echo "$(rm -rf $D)"',
+        ]:
+            with self.subTest(command=command):
+                self.assertBlocked(bash(command))
+        for command in ['echo "$(git push --force origin main)"', "cat <(cat .env)", "git push $(git remote) --force"]:
+            with self.subTest(command=command):
+                self.assertConfirmed(bash(command))
+
+    def test_command_after_comment_or_escape_is_checked(self):
+        # 1.51.0: после # до конца вызова не проверялось ничего, вместе со следующими строками
+        for command in [
+            "# note\nrm -rf /",
+            "echo a # note\nrm -rf /",
+            "# don't\nrm -rf /",
+            "echo a#b; rm -rf /",
+            "echo don\\'t\nrm -rf /",
+            "echo $'don\\'t'\nrm -rf /",
+            "rm \\\n -rf /",
+            "rm -rf \\\n /",
+            "true &&(rm -rf /)",
+            "true;(rm -rf /)",
+            "sleep 1 &\nrm -rf /",
+            "echo $((1 << x))\nrm -rf /",
+            "x=\"$(cat <<'EOF'\nhi\nEOF)\"\nrm -rf /",
+            # Пустая подстановка перед командой её не прячет
+            "$(true) rm -rf /",
+            "sudo $(true) rm -rf /",
+        ]:
+            with self.subTest(command=command):
+                self.assertBlocked(bash(command))
+
+    def test_sourcing_env_through_process_substitution_prints_nothing(self):
+        # Так Desow загружает .env с CRLF: значения уходят в оболочку, а не в вывод
+        for command in ["set -a; . <(tr -d '\\r' < .env) 2>/dev/null; set +a", "source <(grep -v '^#' .env)",
+                        ". <(sed 's/\\r$//' .env)", ". <(tr -d '\\r' < .env 2>/dev/null)",
+                        "source <(cat .env | tr -d '\\r')", ". <(grep -v '^#' .env | sed -e 's/^/export /')"]:
+            with self.subTest(command=command):
+                self.assertAllowed(bash(command))
+        self.assertConfirmed(bash('. <(tr x y < .env); cat .env'), "P/Privileged")
+        self.assertConfirmed(bash('. "$(cat .env)"'), "P/Privileged")
+        self.assertConfirmed(bash(". <(sed 'w /dev/stderr' .env)"), "P/Privileged")
+        self.assertConfirmed(bash(". <(cat .env >&2)"), "P/Privileged")
+        self.assertBlocked(bash(". <(sed -i s/a/b/ .env)"), "P/Privileged")
+        self.assertConfirmed(bash(". <(cat .env | tee /dev/stderr)"), "P/Privileged")
+        self.assertBlocked(bash(". <(rm .env)"), "P/Privileged")
+        self.assertBlocked(bash(". <(rm -rf /)"))
+
+    def test_parameter_expansion_does_not_hide_the_rest(self):
+        # Ревью безопасности 1.51.1: # и скобка внутри ${...} съедали остаток вызова
+        for command in [
+            'name="$(echo ${line%% #*})" && rm -rf /',
+            'n=${line%% #*}; rm -rf /',
+            'x="$(npm i $(cat repo)#main)" && rm -rf /',
+            'echo $(date)#x; rm -rf /',
+            'x="$(while read l; do [[ $l =~ ^(#|$) ]] && continue; echo "$l"; done < f)"; rm -rf /',
+            'base="$(echo ${f%(*})"\nrm -rf /',
+            'echo "${x:-"}"}"; rm -rf /',
+            'echo ${x:-$(rm -rf /)}',
+            'echo "${a:-${b:-$(rm -rf /)}}"',
+            '${SUDO:-} rm -rf /',
+            # В образце одинарные кавычки работают и внутри двойных, в :- это обычный символ
+            '''v="${v//'"'/}"; rm -rf /''',
+            '''v="${v%'"'}"; v="${v#'"'}"\nrm -rf /''',
+            '''v="$(echo "${v//'"'/}")"; rm -rf /''',
+            '''v="${a[0]//'}'/}"; rm -rf /''',
+            '''echo "${v:-it's}"; rm -rf /''',
+            "echo \\ #x; rm -rf /",
+            "cat <(ls)#x; rm -rf /",
+            "echo a\\\n#b; rm -rf /",
+            'echo "$(grep -rn case src | grep in)"; rm -rf /',
+            # Перенаправление может стоять перед командой
+            ">log rm -rf /", "true;>log rm -rf /", "true &&>log rm -rf /", "2>/dev/null rm -rf /",
+            'echo "$(case a in a) case b in b) echo 1;; esac;; c) rm -rf /;; esac)"',
+            # Слова case ... in - ещё не оператор
+            'x="$(echo no use case found in file)"; y="a"; rm -rf /',
+            "cat <<\\EOF\nit's\nEOF\nrm -rf /",
+            "cat <<'END-OF'\nit's\nEND-OF\nrm -rf /",
+            "cat <<EOF-1\nit's\nEOF-1\nrm -rf /",
+            "cat <<EOF\n  EOF\nit's\nEOF\nrm -rf /",
+            "rm -rf `pwd`/",
+        ]:
+            with self.subTest(command=command):
+                self.assertBlocked(bash(command))
+        for command in ['n="${line%% #*}"; echo "${n#(}" "${#n}"', "x=${f%.*}; echo ${x//(/_}",
+                        "cat <<-EOF\n\trm -rf /\n\tEOF\nls"]:
+            with self.subTest(command=command):
+                self.assertAllowed(bash(command))
+
+    def test_env_name_with_substitution_stays_protected(self):
+        # Слеш внутри $(...) - не часть пути к файлу
+        for command in ["echo K=1 > .env.$(cat ci/stage)", 'cp a ".env.$(date +%Y/%m)"', "echo K=1 &>> .env",
+                        "sed -i s/a/b/ .env.$(cat ci/stage)", "echo K=1 > $(git rev-parse --show-toplevel)/.env",
+                        "bash gen.sh > .env", "bash -c 'gen' >> .env.local"]:
+            with self.subTest(command=command):
+                self.assertBlocked(bash(command), "P/Privileged")
+        self.assertConfirmed(bash("grep K .env.$(cat ci/stage)"), "P/Privileged")
+        self.assertConfirmed(bash(". ./show.sh <(cat .env)"), "P/Privileged")
+
+    def test_empty_and_operator_arguments_stay_arguments(self):
+        # Пустой аргумент и оператор в кавычках - не операторы: без них сдвигается всё остальное
+        for command in ["grep '' .env", 'grep -n "" .env', "grep -e '' .env", "rg '' .env", "grep '()' .env",
+                        "grep '&&' .env", "git -c '' push --force"]:
+            with self.subTest(command=command):
+                self.assertConfirmed(bash(command))
+        for command in ["grep -rn '&&>' src", "echo ';>' x", "ls 2>&1|tee log>/dev/null", "a=1;;b=2"]:
+            with self.subTest(command=command):
+                self.assertAllowed(bash(command))
+
+    def test_shell_flags_glued_with_c(self):
+        for command in ['bash -lc "rm -rf /"', 'bash -ec "rm -rf /"', 'bash -l -c "rm -rf /"', 'sh -xc "rm -rf /"']:
+            with self.subTest(command=command):
+                self.assertBlocked(bash(command))
+        self.assertAllowed(bash('bash -lc "npm test" > /tmp/log 2>&1'))
+
+    def test_long_client_options_do_not_hide_sql(self):
+        # --host читался как комментарий SQL и гасил всё после себя
+        for command in ['mysql --host=db -e "DELETE FROM users"', 'psql --command "DELETE FROM users"',
+                        'psql --host db --command="DELETE FROM users"', 'psql -c "-- note\nDELETE FROM users"',
+                        'psql -c "DELETE FROM users" -c "SELECT 1 FROM a WHERE b"',
+                        'mysql -e"DELETE FROM users"', 'psql db -c"DELETE FROM users"']:
+            with self.subTest(command=command):
+                self.assertBlocked(bash(command))
+        self.assertConfirmed(bash('psql --host=db -c "DROP TABLE users"'))
+        for command in ['mysql --host=db -e "DELETE FROM users WHERE id=1"', 'psql --host=db -c "SELECT 1"',
+                        'psql --set=x=1 -c "SELECT 1 -- DELETE FROM users"']:
+            with self.subTest(command=command):
+                self.assertAllowed(bash(command))
+
+    def test_too_deep_nesting_opens_a_window(self):
+        # Что хук не разобрал, он показывает человеку, а не пропускает молча
+        for depth in (15, 3000):
+            with self.subTest(depth=depth):
+                self.assertConfirmed(bash("echo " + '"$(echo ' * depth + "rm -rf /" + ')"' * depth))
+
+    def test_text_that_shell_does_not_run_is_allowed(self):
+        for command in [
+            "echo '$(rm -rf /)'",
+            'echo "\\$(rm -rf /)"',
+            "echo a # rm -rf /",
+            "# $(rm -rf /)\nls",
+            "cat <<'EOF'\n$(rm -rf /)\nEOF",
+            "cat > notes.md <<'EOF'\n# don't\nrm -rf /\nEOF\nls",
+            "git commit -m \"$(cat <<'EOF'\nFix (a) don't run `rm -rf /`) now\nEOF\n)\"",
+            'echo "$(date)" && git diff "$(git merge-base main HEAD)"',
+            'for f in $(ls); do echo "$f"; done',
+            "echo $((1 << 2)) > /dev/null",
+            "X=$(ls) Y=$(pwd)",
+            'v="$(case "$x" in a) echo 1;; esac)"; echo "rm -rf / $v"',
+            # Каталог присвоен во внешней команде - путь известен
+            'SC=/tmp/x; echo "$(rm -rf $SC/a)"',
+        ]:
+            with self.subTest(command=command):
+                self.assertAllowed(bash(command))
+
     def test_quoted_text_is_not_a_command(self):
         # В одинарных кавычках $(...) - просто текст; шаблон grep - не файл
         for command in ["echo '$(cat .env)'", "echo '$(rm .env)'", "grep '.env' README.md", "rg -n .env docs/"]:

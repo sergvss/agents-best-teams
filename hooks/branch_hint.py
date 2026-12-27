@@ -33,7 +33,7 @@ import tempfile
 # Тексты для человека — в каталоге сообщений, см. messages.py.
 from messages import msg, use_project
 # Тот же разбор записи, что у guard.py: перенаправления, sed -i, tee, cp, тела heredoc
-from guard import split_segments, strip_heredoc_bodies, strip_wrappers, written_paths
+from guard import split_segments, strip_wrappers, written_paths
 
 WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 DEFAULT_BRANCHES = ("main", "master")
@@ -79,7 +79,7 @@ def edited_paths(data):
     if data.get("tool_name") != "Bash":
         return []
     paths = []
-    for tokens in split_segments(strip_heredoc_bodies(tool_input.get("command") or "")):
+    for tokens in split_segments(tool_input.get("command") or ""):
         paths.extend(t.strip("\"'") for t in written_paths(strip_wrappers(tokens)))
     return paths
 

@@ -209,6 +209,25 @@ class CommitGate(GateTestCase):
         # Как получить одобрение - агенту, а не человеку в окне.
         self.assertIn("abt-review-approve", self.context('git commit -m "fix"'))
 
+    def test_commit_hidden_by_comment_or_substitution_is_seen(self):
+        # 1.51.0: разбор терял всё после # и не заглядывал в "$(...)"
+        self.write("app.py", "print(2)\n")
+        self.git("add", "app.py")
+        for command in ['# save\ngit commit -m "fix"', 'echo "$(git commit -m fix)"',
+                        "git \\\n commit -m fix", 'true &&(git commit -m fix)',
+                        "echo $(date)#x; git commit -m fix", "true;>log git commit -m fix",
+                        'bash -lc "git commit -m fix"']:
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command)[0], "ask")
+        self.assertEqual(self.decide("cat <<'EOF'\n$(git commit -m fix)\nEOF"), (None, None))
+
+    def test_path_after_empty_message_is_seen(self):
+        # Пустой аргумент терялся, и путь читался как текст сообщения
+        self.write("app.py", "print(2)\n")
+        decision, text = self.decide("git commit --allow-empty-message -m '' app.py")
+        self.assertEqual(decision, "ask")
+        self.assertIn("app.py", text)
+
     def test_window_text_is_short(self):
         # Скриншоты пользователя: окно на шесть абзацев справки на каждом коммите.
         # Человеку - одна строка, подробности - агенту.
