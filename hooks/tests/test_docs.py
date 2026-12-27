@@ -291,7 +291,8 @@ class TestCountsMatchReality(unittest.TestCase):
         # часть хуков молчать. Каждый новый хук это число меняет.
         words = {12: ("twelve", "двенадцать"), 15: ("fifteen", "пятнадцать"), 16: ("sixteen", "шестнадцать"),
                  18: ("eighteen", "восемнадцать"), 19: ("nineteen", "девятнадцать"),
-                 20: ("twenty", "двадцать"), 21: ("twenty-one", "двадцать один"), 22: ("twenty-two", "двадцать два")}
+                 20: ("twenty", "двадцать"), 21: ("twenty-one", "двадцать один"), 22: ("twenty-two", "двадцать два"),
+                 23: ("twenty-three", "двадцать три")}
         counts = {read(os.path.join(REPO, "hooks", name)).count('"command": "python"')
                   for name in ("hooks.json", "settings.example.json")}
         self.assertEqual(len(counts), 1, "конфигурации расходятся по числу хуков")

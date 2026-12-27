@@ -38,15 +38,15 @@ agents-best-teams - методология команды AI-агентов дл
 |---|---|---|
 | `guard.py` | PreToolUse | блокирует опасные команды, чтение секретов, запись вне зоны роли |
 | `review_gate.py` | PreToolUse, PostToolUse | окно на коммит кода без одобрения `code-reviewer`, запись одобрения; включается файлом `.claude/.review-gate` |
-| `retry_guard.py` | PreToolUse, PostToolUseFailure | считает неудачи и останавливает повтор того же вызова |
+| `retry_guard.py` | PreToolUse, PostToolUse, PostToolUseFailure | считает неудачи и останавливает повтор того же вызова; не даёт второй запуск поверх зависшего в фоне |
 | `branch_hint.py` | PreToolUse | подсказка о работе в основной ветке |
 | `approval_log.py` | PostToolUse, PostToolUseFailure | журнал привилегированных действий |
 | `ledger_log.py` | PostToolUse, PostToolUseFailure | журнал вызовов ролей рядом с ledger длинной задачи |
 | `denial_guidance.py` | SessionStart, SubagentStart | заранее говорит агенту, что делать, когда нужное действие отклонено |
-| `session_start.py` | SessionStart | язык, предложение собрать команду, напоминание после сжатия |
+| `session_start.py` | SessionStart | язык, предложение собрать команду, напоминание после сжатия, строка потолка памяти в `CLAUDE_ENV_FILE` |
 | `verify.py` | Stop | не даёт закончить работу с падающими тестами |
 
-`team_health.py` - не хук: девять проверок настройки проекта для плагина Orca. `messages.py` - каталог текстов.
+`team_health.py` - не хук: девять проверок настройки проекта для плагина Orca. `messages.py` - каталог текстов. `memory_cap.py` - не хук: Claude Code запускает его перед каждой командой Bash строкой из `CLAUDE_ENV_FILE`, и он ставит предел памяти на всё дерево процессов (только Windows).
 
 ## Инфраструктура
 

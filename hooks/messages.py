@@ -132,6 +132,12 @@ MESSAGES = {
         "ru": "`{name}` должен быть списком непустых строк",
         "en": "`{name}` must be a list of non-empty strings",
     },
+    "config.problem_bad_memory": {
+        "ru": "`{name}` должен быть числом гигабайт от {low} до {high}, 0 выключает потолок; "
+              "действует умолчание",
+        "en": "`{name}` must be a number of gigabytes from {low} to {high}, 0 turns the cap off; "
+              "the default is in force",
+    },
     "config.problem_bad_matrix": {
         "ru": "`memory_matrix` должен быть объектом вида {{\"роль\": \"write\" или \"create\"}}",
         "en": "`memory_matrix` must be an object like {{\"role\": \"write\" or \"create\"}}",
@@ -694,6 +700,46 @@ MESSAGES = {
               "the decision is yours and the user's.",
     },
 
+    "retry.still_running": {
+        "ru": "BLOCKED [прежний запуск ещё работает]: вызов с такой же командой ушёл в фон по таймауту "
+              "и не завершился, задача {task}. Висеть в нём может и другой шаг.\n\n"
+              "Запуск: {cmd}\n\n"
+              "Чем опасно: зависший процесс может наращивать память. Второй поверх первого "
+              "удваивает расход, и так уже падал весь компьютер.\n\n"
+              "Что сделать:\n"
+              "  1. Запуск просто долгий - дождись уведомления о завершении задачи {task}\n"
+              "  2. Похоже на зависание - останови: TaskStop с task_id {task}. Он останавливает "
+              "и дочерние процессы. Затем найди причину и начни с малой пробы: один тест, "
+              "короткий таймаут\n"
+              "  3. Задача уже завершилась, а запрет остался - тоже вызови TaskStop: он снимет запрет\n"
+              "  4. Нет инструмента TaskStop - верни результат главной сессии и назови задачу {task}",
+        "en": "BLOCKED [the previous run is still going]: a call with the same command went to the "
+              "background on a timeout and has not finished, task {task}. Another step of that call "
+              "may be the one that hangs.\n\n"
+              "Run: {cmd}\n\n"
+              "Why it is risky: a hung process may keep growing in memory. A second one on top "
+              "doubles that, and this has already brought down a whole computer.\n\n"
+              "What to do:\n"
+              "  1. The run is just long - wait for the notice that task {task} has finished\n"
+              "  2. It looks hung - stop it: TaskStop with task_id {task}. It stops the child "
+              "processes too. Then find the cause and start with a small trial: one test, "
+              "a short timeout\n"
+              "  3. The task has finished but the block stays - call TaskStop as well: it lifts the block\n"
+              "  4. You have no TaskStop tool - return to the main session and name task {task}",
+    },
+    "retry.memory_cap": {
+        "ru": "В выводе команды есть ошибка нехватки памяти. Если памяти не хватило ей самой: плагин "
+              "agents-best-teams ограничивает каждую команду Bash вместе с дочерними процессами, "
+              "предел {limit} GB. Сначала ищи причину в коде: цикл без конца, "
+              "лишние данные в памяти. Если расчёту правда нужно больше, спроси пользователя: предел "
+              "задаёт `command_memory_gb` в {path}, действует с новой сессии.",
+        "en": "The output of the command has a memory error. If the command itself ran out of memory: "
+              "the agents-best-teams plugin caps every Bash command together with its child "
+              "processes at {limit} GB. Look for the cause in the code first: "
+              "an endless loop, needless data in memory. If the job really needs more, ask the user: "
+              "the cap is `command_memory_gb` in {path} and applies from the next session.",
+    },
+
     # -- verify --------------------------------------------------------------
     "verify.bad_args": {
         "ru": "verify.py: ошибка в аргументах хука, проверка не выполнена.\n",
@@ -759,6 +805,10 @@ MESSAGES = {
     "cli.retry_record": {
         "ru": "режим учёта неудач, для события PostToolUseFailure",
         "en": "failure-counting mode, for the PostToolUseFailure event",
+    },
+    "cli.retry_background": {
+        "ru": "учёт запусков, ушедших в фон по таймауту, для события PostToolUse",
+        "en": "tracking of runs that went to the background on a timeout, for the PostToolUse event",
     },
     "cli.retry_limit": {
         "ru": "сколько неудач подряд допустимо",

@@ -29,7 +29,8 @@ import sys
 # Тексты для человека — в каталоге сообщений, см. messages.py.
 from messages import LANG_FILE, SUPPORTED, msg, use_project
 # Файл настроек разбирает сам guard.py: правило одно, и разбор тоже один.
-from guard import PROJECT_CONFIG, read_project_config
+from guard import MEMORY_KEY, PROJECT_CONFIG, read_project_config
+import memory_cap
 
 # Файл-маркер: пользователь решил, что подсказка не нужна.
 OPT_OUT = os.path.join(".claude", ".no-team-setup-prompt")
@@ -123,6 +124,8 @@ def main():
 
     cwd = data.get("cwd") or os.getcwd()
     use_project(cwd)
+    additions, problems = read_project_config(os.environ.get("CLAUDE_PROJECT_DIR") or cwd)
+    cap_memory(additions[MEMORY_KEY])
 
     # После сжатия контекста - только то, что нужно для продолжения работы.
     # Вопросы начала сессии (язык, сборка команды) здесь были бы шумом
@@ -139,7 +142,6 @@ def main():
     # Ошибки в файле настроек защиты - тоже до опт-аута и каждую сессию. Хук на
     # них откатывается к умолчаниям молча, чтобы не запереть работу; человек
     # обязан узнать, что его настройка не действует.
-    _, problems = read_project_config(os.environ.get("CLAUDE_PROJECT_DIR") or cwd)
     if problems:
         parts.append(msg("session.config_problems", path=PROJECT_CONFIG,
                          problems="\n".join("- " + problem for problem in problems)))
@@ -163,6 +165,16 @@ def main():
         parts.append(msg("session.team_setup"))
 
     return emit(parts)
+
+
+def cap_memory(project_gb):
+    """Просит Claude Code ставить потолок памяти перед каждой командой Bash."""
+    env_file = os.environ.get("CLAUDE_ENV_FILE")
+    if env_file and sys.platform == "win32":
+        try:
+            memory_cap.write_line(env_file, memory_cap.current_limit(project_gb))
+        except (OSError, UnicodeError):
+            pass  # Без потолка сессия работает как раньше, а сломанный старт её запер бы
 
 
 def orca_hints(project):

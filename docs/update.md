@@ -324,6 +324,14 @@ mkdir -p .claude && printf 'ru\n' > .claude/.abt-lang
 
 ---
 
+## Обновились до 1.52 — что перенести
+
+Ролей выпуск не меняет. **Ручная установка хуков**: скопируйте `hooks/*.py` заново - появился `memory_cap.py`, изменились `retry_guard.py`, `session_start.py`, `guard.py`, `messages.py`. Добавьте на `PostToolUse` группу `retry_guard.py --background` с `"matcher": "Bash|TaskStop"` - образец в `hooks/settings.example.json`. Вхождений `python` в конфигурации теперь двадцать три.
+
+**Windows.** Каждая команда Bash теперь ограничена 8 ГБ памяти. Проекту с тяжёлыми расчётами задайте своё значение: `"command_memory_gb": 16` в `.claude/agents-best-teams.json`.
+
+---
+
 ## После обновления — проверить
 
 Обновление хуков меняет то, что блокируется. Прогоните хотя бы второй уровень из [verification.md](verification.md): пять минут, и вы знаете, что защита действительно работает, а не просто лежит на диске.

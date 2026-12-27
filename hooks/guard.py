@@ -214,6 +214,13 @@ CONFIG_LIST_KEYS = (
     "qa_tester_write_segments", "qa_tester_file_patterns",
 )
 
+# Потолок памяти на команду Bash в гигабайтах, см. memory_cap.py. Это защита от
+# аварии, а не граница прав, поэтому файл может его и поднять, и выключить нулём.
+MEMORY_KEY = "command_memory_gb"
+# С почти нулевым пределом оболочка виснет на первом внешнем процессе, и чужой
+# репозиторий запер бы Bash одной строкой
+MEMORY_MIN_GB, MEMORY_MAX_GB = 0.5, 4096
+
 
 def in_own_memory(path, agent):
     """
@@ -328,6 +335,7 @@ def read_project_config(directory):
     """
     additions = {key: [] for key in CONFIG_LIST_KEYS}
     additions["memory_matrix"] = {}
+    additions[MEMORY_KEY] = None
     problems = []
 
     try:
@@ -335,7 +343,7 @@ def read_project_config(directory):
             raw = json.load(fh)
     except FileNotFoundError:
         return additions, problems
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         problems.append(msg("config.problem_unreadable", error=error))
         return additions, problems
 
@@ -349,12 +357,20 @@ def read_project_config(directory):
                 problems.append(msg("config.problem_bad_list", name=key))
                 continue
             additions[key] = [v.strip() for v in value]
+        elif key == MEMORY_KEY:
+            # bool в Python - тоже число, а NaN и бесконечность json читает без ошибки
+            number = isinstance(value, (int, float)) and not isinstance(value, bool)
+            if not number or not (value == 0 or MEMORY_MIN_GB <= value <= MEMORY_MAX_GB):
+                problems.append(msg("config.problem_bad_memory", name=key,
+                                    low=MEMORY_MIN_GB, high=MEMORY_MAX_GB))
+                continue
+            additions[key] = value
         elif key == "memory_matrix":
             if not isinstance(value, dict):
                 problems.append(msg("config.problem_bad_matrix"))
                 continue
             for role, level in value.items():
-                if level not in MATRIX_LEVELS:
+                if not isinstance(level, str) or level not in MATRIX_LEVELS:
                     problems.append(msg("config.problem_bad_level", role=role, level=level))
                     continue
                 # Встроенную роль можно только усилить: новый набор отнятых
@@ -366,7 +382,7 @@ def read_project_config(directory):
                 additions["memory_matrix"][role] = MATRIX_LEVELS[level]
         else:
             problems.append(msg("config.problem_unknown_key", name=key,
-                                keys=", ".join(CONFIG_LIST_KEYS + ("memory_matrix",))))
+                                keys=", ".join(CONFIG_LIST_KEYS + ("memory_matrix", MEMORY_KEY))))
     return additions, problems
 
 

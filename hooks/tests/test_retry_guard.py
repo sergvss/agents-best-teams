@@ -12,9 +12,11 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 # Язык сообщений закреплён явно, см. пояснение в test_guard.py.
@@ -44,6 +46,7 @@ class RetryGuardTestCase(unittest.TestCase):
             os.remove(self.module.state_path(self.session))
         except OSError:
             pass
+        shutil.rmtree(self.module.hung_dir(self.session), ignore_errors=True)
         self._tmp.cleanup()
 
     def call(self, command, record=False, limit=None):
@@ -174,7 +177,8 @@ class TestNormalWorkIsNotBlocked(RetryGuardTestCase):
             for event, record in (("PostToolUseFailure", True), ("PreToolUse", False)):
                 with self.subTest(config=name, event=event):
                     found = [h for e in config[event] for h in e["hooks"]
-                             if any("retry_guard.py" in a for a in h.get("args", []))]
+                             if any("retry_guard.py" in a for a in h.get("args", []))
+                             and "--background" not in h["args"]]
                     self.assertEqual(len(found), 1)
                     self.assertEqual("--record" in found[0]["args"], record)
 
@@ -187,7 +191,250 @@ class TestNormalWorkIsNotBlocked(RetryGuardTestCase):
         self.assertEqual(proc.stdout.decode("utf-8").strip(), "")
 
 
+class HookEventsTestCase(RetryGuardTestCase):
+    def hook(self, payload, flag=None):
+        payload = dict({"session_id": self.session, "cwd": self.cwd}, **payload)
+        proc = subprocess.run([sys.executable, "-X", "utf8", HOOK] + ([flag] if flag else []),
+                              input=json.dumps(payload).encode("utf-8"),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        out = proc.stdout.decode("utf-8").strip()
+        return json.loads(out)["hookSpecificOutput"] if out else None
+
+
+class TestHungRunIsNotRepeated(HookEventsTestCase):
+    """
+    Запуск ушёл в фон по таймауту и ещё жив - второй такой же не начинается.
+
+    28.12.2026 зависшие тесты съели память, агент запустил их второй раз поверх
+    первых, и ноутбук упал. Второй вызов отличался текстом: в первом перед тестами
+    была правка файла. Поэтому сравниваются запуски внутри команды, а не строки.
+    """
+    EDIT = "python -X utf8 - <<'EOF'\nopen('a.txt', 'w').write('x')\nEOF\n"
+    TESTS = "python -m uv run python -X utf8 -m pytest -q tests/test_narrow.py 2>&1 | tail -n 3"
+
+    def went_to_background(self, command, task="b1", timed_out=120000):
+        response = {"stdout": "", "stderr": "", "backgroundTaskId": task}
+        if timed_out:
+            response["timedOutAfterMs"] = timed_out
+        self.assertIsNone(self.hook({"hook_event_name": "PostToolUse", "tool_name": "Bash",
+                                     "tool_input": {"command": command}, "tool_response": response},
+                                    "--background"))
+
+    def attempt(self, command, **extra):
+        out = self.hook(dict({"tool_name": "Bash", "tool_input": {"command": command}}, **extra))
+        return out and out["permissionDecisionReason"]
+
+    def test_the_accident_of_december_28_is_stopped(self):
+        self.went_to_background(self.EDIT + self.TESTS, task="bapz9mej2")
+        reason = self.attempt(self.TESTS + " | cut -c1-200")
+        self.assertIsNotNone(reason, "второй запуск поверх зависшего обязан блокироваться")
+        self.assertIn("bapz9mej2", reason)
+        self.assertIn("TaskStop", reason)
+
+    def test_block_holds_until_the_run_is_stopped(self):
+        self.went_to_background("pytest -q")
+        self.assertIsNotNone(self.attempt("pytest -q"))
+        self.assertIsNotNone(self.attempt("pytest -q"), "прежний запуск всё ещё ест память")
+        self.hook({"hook_event_name": "PostToolUse", "tool_name": "TaskStop",
+                   "tool_input": {"task_id": "b1"}, "tool_response": {}}, "--background")
+        self.assertIsNone(self.attempt("pytest -q"))
+
+    def test_answer_that_the_task_is_gone_releases(self):
+        # Отказ TaskStop событием хука не приходит, он виден только в журнале
+        transcript = os.path.join(self.cwd, "t.jsonl")
+        for answer in ("Task b1 is not running (status: completed)", "No task found with ID: b1",
+                       "Successfully stopped task: b1 (pytest -q)"):
+            with self.subTest(answer=answer):
+                self.touch("t.jsonl", "")
+                self.went_to_background("pytest -q")
+                self.assertIsNotNone(self.attempt("pytest -q", transcript_path=transcript))
+                self.touch("t.jsonl", answer)
+                self.assertIsNone(self.attempt("pytest -q", transcript_path=transcript))
+
+    def test_runs_hung_at_the_same_time_are_all_remembered(self):
+        payloads = [json.dumps({"hook_event_name": "PostToolUse", "tool_name": "Bash", "session_id": self.session,
+                                "cwd": self.cwd, "tool_input": {"command": "pytest t{}.py".format(n)},
+                                "tool_response": {"backgroundTaskId": "p{}".format(n), "timedOutAfterMs": 1}})
+                    for n in range(6)]
+        started = [subprocess.Popen([sys.executable, "-X", "utf8", HOOK, "--background"], stdin=subprocess.PIPE)
+                   for _ in payloads]
+        for proc, payload in zip(started, payloads):
+            proc.stdin.write(payload.encode("utf-8"))
+            proc.stdin.close()
+        self.assertEqual([proc.wait() for proc in started], [0] * 6)
+        for n in range(6):
+            self.assertIsNotNone(self.attempt("pytest t{}.py".format(n)))
+
+    def test_block_outlives_an_hour(self):
+        # Счётчик неудач живёт час, а фоновая задача Claude Code - до двух
+        self.went_to_background("pytest -q")
+        folder = self.module.hung_dir(self.session)
+        def age(hours):
+            for name in os.listdir(folder):
+                stamp = time.time() - hours * 3600
+                os.utime(os.path.join(folder, name), (stamp, stamp))
+        age(1.5)
+        self.assertIsNotNone(self.attempt("pytest -q"))
+        age(2.5)
+        self.assertIsNone(self.attempt("pytest -q"))
+
+    def test_command_text_is_not_stored(self):
+        # В аргументах бывают ключи, а временный каталог на общих машинах читают соседи
+        self.went_to_background("python deploy.py --token=ARGSECRET")
+        folder = self.module.hung_dir(self.session)
+        for name in os.listdir(folder):
+            with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                self.assertNotIn("ARGSECRET", fh.read())
+
+    def test_damaged_record_does_not_lock_bash(self):
+        self.went_to_background("pytest -q")
+        folder = self.module.hung_dir(self.session)
+        for content in ("", "[]", "null", '{"run": null}', '{"run": "a", "from": "x"}', '{"run": "a", "from": -1}'):
+            with self.subTest(content=content):
+                with open(os.path.join(folder, os.listdir(folder)[0]), "w", encoding="utf-8") as fh:
+                    fh.write(content)
+                self.assertIsNone(self.attempt("pytest -q"))
+
+    def test_other_data_is_other_work(self):
+        for number, (first, second) in enumerate((
+                ("SEED=1 python train.py", "SEED=2 python train.py"),
+                ("export SHARD=1; npm test", "export SHARD=2; npm test"),
+                ("F=a.py; python $F", "F=b.py; python $F"),
+                ('D=/c/one; cd "$D" && pytest', 'D=/c/two; cd "$D" && pytest'),
+                ("python run.py < a.txt", "python run.py < b.txt"))):
+            with self.subTest(first=first):
+                self.went_to_background(first, task="d{}".format(number))
+                self.assertIsNone(self.attempt(second))
+                self.assertIsNotNone(self.attempt(first))
+
+    def test_finish_notice_in_the_transcript_releases(self):
+        transcript = os.path.join(self.cwd, "t.jsonl")
+        self.went_to_background("pytest -q")
+        self.touch("t.jsonl", "<task-id>other</task-id>")
+        self.assertIsNotNone(self.attempt("pytest -q", transcript_path=transcript))
+        self.touch("t.jsonl", "<task-notification>\\n<task-id>b1</task-id>")
+        self.assertIsNone(self.attempt("pytest -q", transcript_path=transcript))
+
+    def test_finish_notice_of_a_subagent_releases(self):
+        os.makedirs(os.path.join(self.cwd, "t", "subagents"))
+        self.went_to_background("pytest -q")
+        self.touch("t.jsonl", "")
+        self.touch(os.path.join("t", "subagents", "agent-1.jsonl"), "<task-id>b1</task-id>")
+        self.assertIsNone(self.attempt("pytest -q", transcript_path=os.path.join(self.cwd, "t.jsonl")))
+
+    def test_other_ways_to_write_the_same_run(self):
+        for first, second in (
+                ("npm test", "npm test 2>&1 | tail -20"),
+                ("timeout 300 npm run build", "npm run build"),
+                ("pytest -q tests/", "pytest -v -x tests/"),
+                ("./venv/Scripts/python.exe -m pytest", "python -m pytest"),
+                ("cd sub && node big.mjs 1", "cd sub; node big.mjs 1"),
+                ("bash -c 'pytest tests/a.py'", "pytest tests/a.py"),
+                ("echo $(python calc.py)", "python calc.py"),
+                ("CI=1 ./run.sh all", "./run.sh all"),
+                ("$PY -X utf8 truth.py", "$PY -X utf8 truth.py | head")):
+            with self.subTest(first=first):
+                self.went_to_background(first)
+                self.assertIsNotNone(self.attempt(second))
+
+    def test_different_work_is_not_blocked(self):
+        self.went_to_background("cd /srv/one && pytest tests/ ; ssh host uptime; git status; netstat -ano")
+        for command in ("pytest tests/test_small.py", "cd /srv/two && pytest tests/", "ssh host uptime",
+                        "git status", "netstat -ano", "cat tests/a.py", "npm test"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.attempt(command))
+
+    def test_step_that_has_already_passed_is_free(self):
+        # Висит обычно последний запуск. По журналам 12 из 20 остановок задевали шаг перед
+        # ним, который давно закончился
+        self.went_to_background("npm run build && node shot.mjs; echo done")
+        self.assertIsNone(self.attempt("npm run build"))
+        self.assertIsNotNone(self.attempt("npm run build && node shot.mjs"))
+
+    def test_two_inline_scripts_are_two_runs(self):
+        # `python - <<EOF` пишется одинаково для любого текста скрипта: в журналах это
+        # было главным источником ложных совпадений
+        self.went_to_background("python - <<'EOF'\nwhile True: pass\nEOF")
+        self.assertIsNone(self.attempt("python - <<'EOF'\nprint(1)\nEOF"))
+        self.assertIsNotNone(self.attempt("python - <<'EOF'\nwhile True: pass\nEOF"))
+        self.went_to_background("curl -s http://x | python -c 'print(1)'", task="b2")
+        self.assertIsNone(self.attempt("echo 1 | python -c 'print(1)'"))
+
+    def test_version_check_is_not_a_run(self):
+        self.went_to_background("node --version && npm -v && npm run build")
+        self.assertIsNone(self.attempt("node --version; npm -v"))
+        self.went_to_background("pytest -v", task="b2")
+        self.assertIsNotNone(self.attempt("pytest"), "-v у pytest - подробный вывод, а не версия")
+
+    def test_deliberate_background_is_not_touched(self):
+        # Сервер, запущенный в фоне намеренно, приходит без timedOutAfterMs
+        self.went_to_background("npm run dev", timed_out=None)
+        self.assertIsNone(self.attempt("npm run dev"))
+
+    def test_wired_in_both_configs(self):
+        hooks_dir = os.path.dirname(os.path.abspath(HOOK))
+        for name in ("hooks.json", "settings.example.json"):
+            with open(os.path.join(hooks_dir, name), encoding="utf-8") as fh:
+                config = json.load(fh)["hooks"]
+            for event, tools in (("PostToolUse", {"Bash", "TaskStop"}),):
+                wired = set()
+                for group in config[event]:
+                    if any("--background" in json.dumps(h) for h in group["hooks"]):
+                        wired |= set(group["matcher"].split("|"))
+                self.assertLessEqual(tools, wired, "{}: {}".format(name, event))
+
+
+class TestMemoryErrorIsExplained(HookEventsTestCase):
+    """Команда упёрлась в потолок памяти - агент должен узнать, что это потолок, а не случайность."""
+    def setUp(self):
+        super().setUp()
+        self.set_limit(8)
+
+    def set_limit(self, value):
+        os.makedirs(os.path.join(self.cwd, ".claude"), exist_ok=True)
+        self.touch(os.path.join(".claude", "agents-best-teams.json"), json.dumps({"command_memory_gb": value}))
+
+    def finished(self, command, text, event="PostToolUse"):
+        payload = {"hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": command}}
+        if event == "PostToolUse":
+            payload["tool_response"] = {"stdout": text, "stderr": ""}
+            return self.hook(payload, "--background")
+        return self.hook(dict(payload, error=text), "--record")
+
+    @unittest.skipUnless(sys.platform == "win32", "потолок памяти есть только на Windows")
+    def test_hint_after_a_memory_error(self):
+        for event in ("PostToolUse", "PostToolUseFailure"):
+            with self.subTest(event=event):
+                out = self.finished("pytest -q | tail -3", "E   MemoryError", event)
+                self.assertEqual(out["hookEventName"], event)
+                self.assertIn("8 GB", out["additionalContext"])
+                self.assertIn("command_memory_gb", out["additionalContext"])
+        for text in ("numpy._core._exceptions._ArrayMemoryError: Unable to allocate 7.45 GiB",
+                     "System.OutOfMemoryException", "fatal error: runtime: out of memory",
+                     "[WinError 1455] The paging file is too small", "FATAL ERROR: JavaScript heap out of memory",
+                     "fork: Resource temporarily unavailable"):
+            with self.subTest(text=text):
+                self.assertIsNotNone(self.finished("python calc.py", text))
+
+    def test_silent_when_there_is_nothing_to_explain(self):
+        self.assertIsNone(self.finished("pytest -q", "3 passed"))
+        self.assertIsNone(self.finished("grep -rn MemoryError logs", "a.log: MemoryError"))
+        # Память видеокарты потолок не ограничивает
+        self.assertIsNone(self.finished("python train.py", "torch.cuda.OutOfMemoryError: CUDA out of memory"))
+        self.set_limit(0)
+        self.assertIsNone(self.finished("pytest -q", "MemoryError"))
+
+
 class TestContract(RetryGuardTestCase):
+    def test_input_that_is_not_an_object_does_not_break_anything(self):
+        for flags in ([], ["--record"], ["--background"]):
+            for payload in (b"[]", b"1", b'"x"', b'{"tool_name": "Bash", "tool_input": []}'):
+                with self.subTest(flags=flags, payload=payload):
+                    proc = subprocess.run([sys.executable, "-X", "utf8", HOOK] + flags, input=payload,
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    self.assertEqual((proc.returncode, proc.stdout), (0, b""))
+
     def test_malformed_input_does_not_break_anything(self):
         for raw in [b"", b"   ", b"not json"]:
             with self.subTest(raw=raw):

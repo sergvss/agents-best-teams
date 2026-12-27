@@ -121,7 +121,7 @@ Not everything starts working the moment you install. The precise picture:
 
 **Activation comes first.** After installing, Claude Code prints either `Plugin is now active.` or `Run /reload-plugins to activate.` In the second case nothing works until you run that command.
 
-**On macOS and Linux the hooks will most likely stay silent.** The configuration names `python`, while those systems name the binary `python3` — the hook never starts, and nothing tells you. Every occurrence needs changing, not just the first: there are twenty-two of them per configuration file, and fixing one block leaves the log, the retry counter, the review gate and the startup prompt silent. The command to do it is in [hooks/README.md](hooks/README.md).
+**On macOS and Linux the hooks will most likely stay silent.** The configuration names `python`, while those systems name the binary `python3` — the hook never starts, and nothing tells you. Every occurrence needs changing, not just the first: there are twenty-three of them per configuration file, and fixing one block leaves the log, the retry counter, the review gate and the startup prompt silent. The command to do it is in [hooks/README.md](hooks/README.md).
 
 ### The roles need a separate step
 
@@ -243,7 +243,8 @@ hooks/         Working protective hooks — the Claude Code layer
                approval_log.py — privileged-action log
                ledger_log.py — role calls into the task ledger
                branch_hint.py — tells the agent it is editing the default branch
-               retry_guard.py — the three-attempts rule
+               retry_guard.py — the three-attempts rule, no second run on top of a hung one
+               memory_cap.py — memory cap for every Bash command (Windows)
                review_gate.py — review gate for code commits (opt-in)
                session_start.py — start-of-session prompts
                denial_guidance.py — what to do after a denial

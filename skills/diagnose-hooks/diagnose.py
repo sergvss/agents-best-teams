@@ -45,7 +45,7 @@ PROJECTS = os.path.join(os.path.expanduser("~"), ".claude", "projects")
 OUR_HOOKS = {
     "guard.py": "защитные правила (guard.py)",
     "review_gate.py": "шлюз ревью (review_gate.py)",
-    "retry_guard.py": "правило трёх попыток (retry_guard.py)",
+    "retry_guard.py": "правило трёх попыток и повтор зависшего запуска (retry_guard.py)",
     "verify.py": "проверка тестов при завершении (verify.py)",
     "session_start.py": "подсказки при старте (session_start.py)",
     "denial_guidance.py": "правило после отказа (denial_guidance.py)",

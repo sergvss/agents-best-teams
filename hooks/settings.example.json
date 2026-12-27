@@ -115,6 +115,20 @@
     ],
     "PostToolUse": [
       {
+        "matcher": "Bash|TaskStop",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/retry_guard.py",
+              "--background"
+            ],
+            "timeout": 15
+          }
+        ]
+      },
+      {
         "matcher": "Agent|Task",
         "hooks": [
           {
