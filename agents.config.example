@@ -26,7 +26,7 @@ vendor       = "anthropic"          # ВАЖНО: задаётся явно дл
                                     # openai | google | anthropic | xai | mistral | ...
                                     # Даже если модель управляется IDE, vendor нужен для правила
                                     # PRIMARY.vendor ≠ SIDE-A.vendor ≠ SIDE-B.vendor.
-model        = "claude-opus-5-5"    # подсказка, для отчётов; фактически модель управляется платформой
+model        = "claude-opus-5-6"    # подсказка, для отчётов; фактически модель управляется платформой
 memory_dir   = ".claude/agent-memory"   # путь к persistent memory; для Cursor — ".cursor/agent-memory" и т.п.
 
 # ------------------------------------------------------------
@@ -70,12 +70,12 @@ memory_dir   = ".claude/agent-memory"   # путь к persistent memory; для 
 [side_a]
 vendor       = "openai"              # openai | google | anthropic | xai | mistral | ...
 gateway      = "openrouter"          # openrouter | openai | google | anthropic | direct
-model        = "openai/gpt-6-luna-pro"  # 4 из 4 на замере известных дефектов (23.10.2026),
-                                       # $0.10/$0.50 за M токенов. coding_index не сверен —
-                                       # сверь в каталоге до точек высокого риска (порог 77).
-                                       # Тот же результат: openai/gpt-6.1-sol ($2/$10) и
-                                       # прежняя openai/gpt-5.6-luna-pro ($0.20/$1.20).
+model        = "openai/gpt-6.2-sol"  # 7 из 15 на замере трудных дефектов (27.12.2026), лучшая;
+                                     # $2/$10 за M токенов, около $0.03 за ревью. coding_index не
+                                     # сверен — сверь в каталоге до точек высокого риска (порог 77).
+                                     # Прежняя openai/gpt-6-luna-pro ($0.10/$0.50) — 0 из 15.
 effort       = "high"                # low | medium | high | xhigh | max — вторая ручка цены наравне с моделью.
+                                     # Замер 27.12 шёл на умолчании модели: на "high" цена будет выше $0.03.
                                      # Значение здесь — дефолт для Tier-3. На Tier-2 агент вправе
                                      # опустить до "medium": принцип — экономить effort'ом, а не
                                      # моделью ниже порога. Таблица по типам прогона — principles/04.
@@ -93,49 +93,47 @@ timeout_s    = 180
 [side_b]
 vendor       = "google"
 gateway      = "openrouter"
-model        = "google/gemini-4-argon"  # лучшая из Google на замере 23.10.2026: нашла все
-                                       # четыре дефекта, тонкий — полностью; обход через
-                                       # симлинк отнесла к замечаниям, а не к блокерам.
-                                       # $2/$10 за M токенов, не preview. Прежняя
-                                       # google/gemini-3.1-pro-preview ($2/$12) тонкий нашла
-                                       # наполовину: чтение .env через head/tail сочла безопасным.
-effort       = "high"
+model        = "google/gemini-4-neon"  # 6 из 15 на замере трудных дефектов (27.12.2026), вместе с
+                                       # SIDE-A нашли все пять. $3/$15 за M токенов, но рассуждает
+                                       # много: около $0.31 за ревью. Дешевле — google/gemini-4-argon
+                                       # ($4/$20, $0.06 за ревью), но она не нашла ни одного из 15.
+effort       = "medium"              # Обязательно передай в запрос (OpenRouter: reasoning.effort):
+                                     # без него neon трижды из трёх потратила весь max_tokens на
+                                     # рассуждение и не ответила. "high" не проверен — не поднимай без замера.
 api_key_env  = "OPENROUTER_API_KEY"
 base_url     = "https://openrouter.ai/api/v1"
 max_tokens   = 32000
-timeout_s    = 180
+timeout_s    = 600                   # neon отвечает дольше прочих
 
 # ------------------------------------------------------------
 # Альтернативные составы тройки — раскомментируй для смены конфигурации
 # ------------------------------------------------------------
 # Дата последней сверки с каталогом моделей. Читается CI, который
 # предупреждает, когда она старше трёх месяцев. Обнови при переоценке.
-# models_reviewed: 2026-10-23
+# models_reviewed: 2026-12-27
 #
 # Значения coding_index — на 25 августа 2026; слаги и цены сверены с каталогом
-# 23 октября 2026. Переоценивай раз в квартал: каталог протухает, правило
+# 27 декабря 2026. Переоценивай раз в квартал: каталог протухает, правило
 # порога — нет.
 #
 # Дефолтная тройка (PRIMARY = Claude в Claude Code):
-#   PRIMARY = anthropic (claude-opus-5-5 платформой)
-#   SIDE-A  = openai    (openai/gpt-6-luna-pro, замер 4 из 4)
-#   SIDE-B  = google    (google/gemini-4-argon, замер 4 из 4, симлинк — замечанием)
+#   PRIMARY = anthropic (claude-opus-5-6 платформой)
+#   SIDE-A  = openai    (openai/gpt-6.2-sol, замер 7 из 15)
+#   SIDE-B  = google    (google/gemini-4-neon, замер 6 из 15)
 #
 # Если PRIMARY = GPT (Codex/Copilot Workspace):
-#   SIDE-A = anthropic  (anthropic/claude-opus-5.5, на дефектах не замерялась)
-#   SIDE-B = google     (google/gemini-4-argon)
+#   SIDE-A = anthropic  (anthropic/claude-opus-5.6, на дефектах не замерялась)
+#   SIDE-B = google     (google/gemini-4-neon)
 #
 # Если PRIMARY = Gemini (Cursor/Cline с Gemini):
-#   SIDE-A = anthropic  (anthropic/claude-opus-5.5, на дефектах не замерялась)
-#   SIDE-B = openai     (openai/gpt-6-luna-pro)
+#   SIDE-A = anthropic  (anthropic/claude-opus-5.6, на дефектах не замерялась)
+#   SIDE-B = openai     (openai/gpt-6.2-sol)
 #
 # Бюджетный режим (частые Tier-2 на стабильной кодовой базе):
-#   Дефолтный SIDE-A уже самый дешёвый из прошедших замер: openai/gpt-6-luna-pro,
-#   $0.10/$0.50. Дешевле не бывает и среди прочих: openai/gpt-6-luna стоит столько
-#   же, но на замере 23.10 тонкий дефект нашла наполовину; google/gemini-3.8-flash
-#   ($0.825/$4.125) — тоже наполовину, а в сентябре пропустила его целиком.
-#   Экономить правильнее через effort = "medium" и side_b_on_tier2 = false,
-#   а не через модель, провалившую замер.
+#   Оставь только SIDE-A: openai/gpt-6.2-sol стоит около $0.03 за ревью, а SIDE-B
+#   в десять раз дороже. side_b_on_tier2 = false, SIDE-B — на безопасность, деньги
+#   и схему БД. Не экономь моделью, провалившей замер: openai/gpt-6-luna-pro дешевле
+#   ещё вчетверо, но на трудных дефектах не нашла ничего.
 #   ⚠ Меняя модель, меняй и vendor — правило независимости проверяется по нему.
 #
 # ⚠ Ниже порога 74 не опускаться на ревью ни в каком режиме: модель отвечает

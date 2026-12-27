@@ -565,9 +565,10 @@ def emit_confirmation(permission_mode=""):
     sys.stdout.write(json.dumps(payload, ensure_ascii=True))
 
 
-# Ограничитель heredoc: <<EOF, <<-EOF, <<'END OF', <<\EOF. Кавычки или слеш - тело не раскрывается
-HEREDOC_START = re.compile(r"<<(?P<dash>-?)[ \t]*(?:(?P<quote>['\"])(?P<quoted>[^'\"\n]+)(?P=quote)"
-                           r"|(?P<slash>\\?)(?P<word>[A-Za-z_][\w.+-]*))")
+# Ограничитель heredoc: <<EOF, <<-EOF, <<'END OF', <<\EOF, <<"E"OF. Оболочка читает слово целиком;
+# есть в нём кавычка или слеш - тело не раскрывается
+HEREDOC_START = re.compile(r"<<(?P<dash>-?)[ \t]*(?=[A-Za-z_'\"\\])"
+                           r"(?P<word>(?:[\w.+-]|'[^'\n]*'|\"[^\"\n]*\"|\\[^\n])+)")
 
 
 # Место подстановки в разобранной строке: номер в списке внутренних команд. NUL в
@@ -745,9 +746,11 @@ def read_shell(text, index=0, nested=False, literal=False):
             index += 3
         elif text.startswith("<<", index) and arithmetic is None and HEREDOC_START.match(text, index):
             match = HEREDOC_START.match(text, index)
-            heredocs.append((match.group("quoted") or match.group("word"), bool(match.group("dash")),
-                             bool(match.group("quote") or match.group("slash"))))
-            out.append(operator_text("<<") + (match.group("word") or "EOF"))
+            # Снимаются только внешние кавычки: <<"E'F" закрывает строка E'F
+            delimiter = re.sub(r"'([^']*)'|\"([^\"]*)\"|\\(.)", lambda m: m.group(1) or m.group(2) or m.group(3) or "",
+                               match.group("word"))
+            heredocs.append((delimiter, bool(match.group("dash")), delimiter != match.group("word")))
+            out.append(operator_text("<<") + "EOF")
             index = match.end()
         elif char == "\n":
             index += 1
@@ -896,8 +899,9 @@ def shell_strings(tokens):
     takes_string, index = False, 1
     while index < len(tokens):
         token = tokens[index]
-        # Переменная до -c может оказаться ключами: bash $OPTS -c "..."
-        variable = not takes_string and re.fullmatch(r"\$\S+", token)
+        # Переменная или подстановка до -c может оказаться ключами: bash $OPTS -c "...".
+        # Со слешем это путь к скрипту: bash "$DIR/gen.sh" -c x
+        variable = not takes_string and token[:1] in ("$", "`") and "/" not in token
         if token[:1] not in ("-", "+") and not variable:
             break
         index += 1
@@ -1970,8 +1974,14 @@ def analyze_bash(command, enabled, agent="", depth=0, assigned=None, workdir=Non
         if not tokens:
             continue
         if basename(tokens[0]) == "cd":
-            workdir = next_workdir(workdir, tokens)
-            continue
+            # У самой cd бывает перенаправление (`cd x > .env`): его цель считается от прежнего каталога
+            tail = next((i for i, token in enumerate(tokens) if token in OUTPUT_REDIRECTS), len(tokens))
+            before, workdir = workdir, next_workdir(workdir, tokens[:tail])
+            if tail == len(tokens):
+                continue
+            tokens, here = ["true"] + tokens[tail:], before
+        else:
+            here = workdir
         if basename(tokens[0]) in SHELL_WRAPPERS:
             # Дальше - по обычным правилам: у `bash gen.sh > .env` есть и своя цель записи
             for inner in shell_strings(tokens):
@@ -1980,17 +1990,17 @@ def analyze_bash(command, enabled, agent="", depth=0, assigned=None, workdir=Non
             if name in enabled:
                 rule(tokens)
         if "git" in enabled:
-            check_worktree_leftovers(tokens, workdir)
+            check_worktree_leftovers(tokens, here)
         # Правило зоны роли требует agent_type, поэтому вызывается отдельно.
         if "memory" in enabled:
-            check_memory_bash(tokens, agent, workdir)
+            check_memory_bash(tokens, agent, here)
         # Файл настроек защиты - не зависит от списка правил: он настраивает
         # сам хук, и правка без человека была бы способом расширить себе зону.
         for target in written_paths(tokens):
-            note_platform_write(target, workdir)
-            if is_project_config(target, workdir):
+            note_platform_write(target, here)
+            if is_project_config(target, here):
                 confirm(msg("config.protected_write", path=target))
-            if is_verify_store(target, workdir):
+            if is_verify_store(target, here):
                 confirm(msg("verify.store_write", path=target))
 
 

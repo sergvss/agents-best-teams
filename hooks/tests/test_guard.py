@@ -713,13 +713,18 @@ class TestEnv(GuardTestCase):
             "cat <<\\EOF\nit's\nEOF\nrm -rf /",
             "cat <<'END-OF'\nit's\nEND-OF\nrm -rf /",
             "cat <<EOF-1\nit's\nEOF-1\nrm -rf /",
+            # Ограничитель из нескольких частей: оболочка читает всё слово и снимает кавычки
+            "cat <<\"E\"OF\nit's\nEOF\nrm -rf /",
+            "cat <<E\"O\"F\nit's\nEOF\nrm -rf /",
+            "cat <<\"E'F\"\nhi\nE'F\nrm -rf /",
             "cat <<EOF\n  EOF\nit's\nEOF\nrm -rf /",
             "rm -rf `pwd`/",
         ]:
             with self.subTest(command=command):
                 self.assertBlocked(bash(command))
         for command in ['n="${line%% #*}"; echo "${n#(}" "${#n}"', "x=${f%.*}; echo ${x//(/_}",
-                        "cat <<-EOF\n\trm -rf /\n\tEOF\nls"]:
+                        "cat <<-EOF\n\trm -rf /\n\tEOF\nls", "cat <<E'OF'\n$(rm -rf /)\nEOF\nls",
+                        "cd app 2>/dev/null && ls > out.txt"]:
             with self.subTest(command=command):
                 self.assertAllowed(bash(command))
 
@@ -727,6 +732,8 @@ class TestEnv(GuardTestCase):
         # Слеш внутри $(...) - не часть пути к файлу
         for command in ["echo K=1 > .env.$(cat ci/stage)", 'cp a ".env.$(date +%Y/%m)"', "echo K=1 &>> .env",
                         "sed -i s/a/b/ .env.$(cat ci/stage)", "echo K=1 > $(git rev-parse --show-toplevel)/.env",
+                        # Ветка cd пропускала собственное перенаправление (нашла GPT-6.2 Sol)
+                        "cd x > .env", "cd a && cd b >> .env.local",
                         "bash gen.sh > .env", "bash -c 'gen' >> .env.local"]:
             with self.subTest(command=command):
                 self.assertBlocked(bash(command), "P/Privileged")
@@ -748,6 +755,7 @@ class TestEnv(GuardTestCase):
                         'bash -euo pipefail -c "rm -rf /"', 'bash -o pipefail -c "rm -rf /"',
                         'bash 2>/dev/null -c "rm -rf /"', 'bash >log -c "rm -rf /"', 'bash </dev/null -c "rm -rf /"',
                         'bash -l 2>&1 -c "rm -rf /"', 'bash -c 2>/dev/null "rm -rf /"', 'bash <<<x -c "rm -rf /"',
+                        'bash $(echo -l) -c "rm -rf /"', 'bash `echo -l` -c "rm -rf /"',
                         'bash $OPTS -c "rm -rf /"', 'bash ${X:+-x} -c "rm -rf /"', 'bash -c "$X; rm -rf /"',
                         'bash -oc pipefail "rm -rf /"', 'bash -oec pipefail "rm -rf /"',
                         'sh -c -e "rm -rf /"', 'bash -c -- "rm -rf /"', 'bash --norc -c "rm -rf /"']:

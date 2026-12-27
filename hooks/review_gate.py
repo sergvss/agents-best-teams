@@ -253,6 +253,11 @@ def segments(command, base, depth=0, lost_from=False, assigned=None, workdir=Non
         if not tokens:
             continue
         if basename(tokens[0]) == "cd":
+            tail = next((i for i, token in enumerate(tokens) if token in OUTPUT_REDIRECTS), len(tokens))
+            if tail < len(tokens):
+                # cd x > файл: сама cd ничего не меняет, а её перенаправление пишет
+                yield ["true"] + tokens[tail:], resolve(base, workdir), workdir, lost
+                tokens = tokens[:tail]
             workdir = next_workdir(workdir, tokens)
             # cd "$VAR", cd ~, cd -, голый cd: куда ушла команда, хук не знает,
             # и next_workdir отдаёт None - то есть каталог сессии (ревью 1.48.0).

@@ -227,7 +227,8 @@ class CommitGate(GateTestCase):
         self.git("add", "app.py")
         self.approve()
         for command in ["bash gen.sh && git commit -am fix", "sh ./gen.sh; git commit -am fix",
-                        "bash gen.sh -c ls && git commit -am fix"]:
+                        "bash gen.sh -c ls && git commit -am fix",
+                        'bash "$DIR/gen.sh" -c ls && git commit -am fix']:
             with self.subTest(command=command):
                 decision, text = self.decide(command)
                 self.assertEqual(decision, "ask")
@@ -241,7 +242,8 @@ class CommitGate(GateTestCase):
 
     def test_shell_script_cannot_write_approvals(self):
         for command in ["bash gen.sh > .git/abt-review-approvals.json",
-                        "bash -c 'gen' > .git/abt-review-approvals.json"]:
+                        "bash -c 'gen' > .git/abt-review-approvals.json",
+                        "cd . > .git/abt-review-approvals.json"]:
             with self.subTest(command=command):
                 self.assertEqual(self.decide(command)[0], "deny")
         self.assertEqual(self.decide("bash gen.sh > .claude/.review-gate")[0], "ask")

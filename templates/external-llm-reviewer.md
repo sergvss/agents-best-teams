@@ -156,7 +156,8 @@ class UnusableResponse(Exception):
     """Ответ пришёл, но голосом не считается — это отказ стороны."""
 
 
-def review_diff(diff: str, api_key: str, model: str, base_url: str) -> dict:
+def review_diff(diff: str, api_key: str, model: str, base_url: str,
+                effort: str = "high", max_tokens: int = 32000, timeout_s: int = 180) -> dict:
     # Последний рубеж: секрет не уходит, даже если вызывающий код не проверил diff
     diff = redact(diff)
     prompt = build_review_prompt(diff)
@@ -167,9 +168,14 @@ def review_diff(diff: str, api_key: str, model: str, base_url: str) -> dict:
         json={
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
+            # effort, max_tokens и timeout_s - из agents.config. Без effort часть моделей
+            # (gemini-4-neon) тратит весь max_tokens на рассуждение и не отвечает.
+            # Поле reasoning - формат OpenRouter; у прямого API OpenAI это reasoning_effort
+            "max_tokens": max_tokens,
+            "reasoning": {"effort": effort},
             "response_format": {"type": "json_object"},
         },
-        timeout=60,
+        timeout=timeout_s,
     )
     response.raise_for_status()
     
@@ -207,7 +213,8 @@ if __name__ == "__main__":
         diff = redact(diff)
 
     try:
-        result = review_diff(diff, api_key=..., model=..., base_url=...)
+        result = review_diff(diff, api_key=..., model=..., base_url=..., effort=...,
+                             max_tokens=..., timeout_s=...)
     except UnusableResponse as e:
         # Громкий отказ стороны: голос не засчитан; здесь же сохрани сырой ответ в файл для разбора
         print(f"SIDE: отказ — {e}", file=sys.stderr)
